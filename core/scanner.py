@@ -3,17 +3,26 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 # Windows 原生能直接当壁纸的格式；其它格式（webp/heic）在 setter 里靠 Pillow 转
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp"}
 
 
-def scan_folder(folder: Path, recursive: bool = False) -> list[Path]:
-    """按文件名排序返回可用的图片列表；跳过隐藏文件、空文件和不支持的格式。"""
+def scan_folder(
+    folder: Path, recursive: bool = False, exclude: set[str] | None = None
+) -> list[Path]:
+    """按文件名排序返回可用的图片列表；跳过隐藏文件、空文件、不支持的格式和排除名单。
+
+    exclude 里放的是文件的完整路径（用户右键"不看这张"点出来的），
+    比较前统一 normcase，避免 Windows 上大小写/斜杠写法不同导致排除失效。
+    """
     folder = Path(folder)
     if not folder.is_dir():
         raise NotADirectoryError(f"文件夹不存在或不可访问：{folder}")
+
+    skipped = {os.path.normcase(str(Path(p))) for p in (exclude or ())}
 
     pattern = "**/*" if recursive else "*"
     images: list[Path] = []
@@ -26,6 +35,8 @@ def scan_folder(folder: Path, recursive: bool = False) -> list[Path]:
             if item.suffix.lower() not in IMAGE_EXTS:
                 continue
             if item.stat().st_size == 0:
+                continue
+            if skipped and os.path.normcase(str(item)) in skipped:
                 continue
         except OSError:
             # 权限不足或文件被占用时跳过，不让一张坏文件打断整轮扫描

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 CONFIG_DIR = Path(os.environ.get("APPDATA") or Path.home()) / "WallpaperSwitcher"
@@ -19,6 +19,7 @@ class Config:
     style: str = "fill"           # 填充方式，见 core.setter.STYLES
     order: str = "sequential"     # 轮换方式：sequential 顺序 / random 随机
     last_path: str = ""           # 上次播放到的图片，用于续播
+    excluded: list[str] = field(default_factory=list)  # 明确不想再看到的图片（完整路径）
     auto_start: bool = False      # 启动后自动开始轮换
     minimize_to_tray: bool = True # 点关闭按钮时最小化到托盘而不是退出
 
@@ -34,7 +35,11 @@ class Config:
             # 配置坏了不该让程序起不来，直接用默认值覆盖
             return cls()
         known = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in raw.items() if k in known})
+        data = {k: v for k, v in raw.items() if k in known}
+        # 排除名单必须是字符串列表，手工改坏的 JSON 不该让扫描直接崩
+        if not isinstance(data.get("excluded", []), list):
+            data["excluded"] = []
+        return cls(**data)
 
     def save(self, path: Path | None = None) -> None:
         target = path or CONFIG_FILE

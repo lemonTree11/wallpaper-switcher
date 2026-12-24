@@ -24,12 +24,16 @@ class TrayIcon(QSystemTrayIcon):
         self.act_next = QAction("下一张", self)
         self.act_prev = QAction("上一张", self)
         self.act_toggle = QAction("暂停轮换", self)
+        self.act_skip = QAction("不看当前这张", self)
+        self.act_restore = QAction("恢复排除的图", self)
         self.act_quit = QAction("退出", self)
 
         self.act_show.triggered.connect(self.show_window)
         self.act_next.triggered.connect(self._on_next)
         self.act_prev.triggered.connect(self._on_prev)
         self.act_toggle.triggered.connect(self._on_toggle)
+        self.act_skip.triggered.connect(self.window.exclude_current)
+        self.act_restore.triggered.connect(self.window.restore_excluded)
         self.act_quit.triggered.connect(self._on_quit)
 
         self.menu.addAction(self.act_show)
@@ -38,12 +42,16 @@ class TrayIcon(QSystemTrayIcon):
         self.menu.addAction(self.act_next)
         self.menu.addAction(self.act_toggle)
         self.menu.addSeparator()
+        self.menu.addAction(self.act_skip)
+        self.menu.addAction(self.act_restore)
+        self.menu.addSeparator()
         self.menu.addAction(self.act_quit)
         self.setContextMenu(self.menu)
 
         self.activated.connect(self._on_activated)
         # 轮换状态一变就同步菜单文案，避免显示"暂停"但实际在跑
         self.window.scheduler.remainingChanged.connect(lambda _: self.sync_toggle_text())
+        self.menu.aboutToShow.connect(self.sync_toggle_text)
         self.sync_toggle_text()
 
     # ------------------------------------------------------------------
@@ -77,3 +85,6 @@ class TrayIcon(QSystemTrayIcon):
 
     def sync_toggle_text(self) -> None:
         self.act_toggle.setText("暂停轮换" if self.window.scheduler.is_running else "继续轮换")
+        count = self.window.excluded_count()
+        self.act_restore.setText(f"恢复排除的图（{count}）" if count else "恢复排除的图")
+        self.act_restore.setEnabled(count > 0)

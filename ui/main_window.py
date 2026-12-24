@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QCloseEvent, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QAction, QColor, QCloseEvent, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPlainTextEdit,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSizeGrip,
@@ -145,10 +146,16 @@ class Preview(QFrame):
         self.setToolTip("双击可在资源管理器里定位这张图")
         self._pix: QPixmap | None = None
         self.on_double_click = None      # 由主窗口挂上，避免这里反向依赖
+        self.on_context_menu = None      # 右键菜单也交给主窗口建
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 (Qt 命名)
         if callable(self.on_double_click):
             self.on_double_click()
+        event.accept()
+
+    def contextMenuEvent(self, event) -> None:  # noqa: N802 (Qt 命名)
+        if callable(self.on_context_menu):
+            self.on_context_menu(event.globalPos())
         event.accept()
 
     def set_image(self, path) -> None:
@@ -243,6 +250,7 @@ class MainWindow(QWidget):
 
         self.preview = Preview(112, 63, card_now)
         self.preview.on_double_click = self.open_current_location
+        self.preview.on_context_menu = self.show_preview_menu
         self.lbl_current = QLabel("还没有设置壁纸", card_now)
         self.lbl_current.setObjectName("CurrentName")
         self.lbl_current.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -588,6 +596,67 @@ class MainWindow(QWidget):
         self.log(f"随机先来一张：{self.images[idx].name}")
         return True
 
+    # -------------------------------------------------------------- 排除名单
+    def excluded_count(self) -> int:
+        return len(self.config.excluded)
+
+    def exclude_current(self) -> bool:
+        """把当前这张拉进黑名单：立刻换下一张，以后扫目录也会跳过它。"""
+        if not self._current_image:
+            self.log("还没有设置壁纸，没什么可排除的")
+            return False
+        target = Path(self._current_image)
+        key = str(target)
+        if key not in self.config.excluded:
+            self.config.excluded.append(key)
+        self.config.save()
+        self.log(f"不再使用：{target.name}（可在右键菜单恢复）")
+
+        self.index = -1          # 列表要重排了，下标失效
+        self.reload_images(silent=True)
+        if not self.images:
+            self.preview.set_image(None)
+            self.lbl_current.setText("没有可用图片了")
+            self._current_image = None
+            self.scheduler.stop()
+            self.btn_toggle.setText("开始轮换")
+            self._set_running_ui(False)
+            self.log("这个文件夹里的图片都被排除了，点右键可恢复")
+            return True
+        self.switch_next()
+        return True
+
+    def restore_excluded(self) -> None:
+        """清空排除名单，被"不看"过的图会重新参与轮换。"""
+        count = len(self.config.excluded)
+        if not count:
+            self.log("没有排除过任何图片")
+            return
+        self.config.excluded = []
+        self.config.save()
+        self.reload_images(silent=True)
+        self.log(f"已恢复 {count} 张之前排除的图片")
+
+    def show_preview_menu(self, global_pos) -> None:
+        """缩略图右键：不看这张 / 在资源管理器中定位 / 恢复排除的图。"""
+        menu = QMenu(self)
+        act_skip = QAction("不看这张", self)
+        act_skip.setEnabled(bool(self._current_image))
+        act_skip.triggered.connect(self.exclude_current)
+        act_locate = QAction("在资源管理器中定位", self)
+        act_locate.setEnabled(bool(self._current_image))
+        act_locate.triggered.connect(self.open_current_location)
+        act_restore = QAction(f"恢复排除的图（{self.excluded_count()}）", self)
+        act_restore.setEnabled(self.excluded_count() > 0)
+        act_restore.triggered.connect(self.restore_excluded)
+
+        menu.addAction(act_skip)
+        menu.addAction(act_locate)
+        menu.addSeparator()
+        menu.addAction(act_restore)
+        menu.exec(global_pos)
+        menu.deleteLater()
+
     def reload_images(self, silent: bool = False) -> None:
         if not self.config.folder:
             self.images = []
@@ -595,7 +664,9 @@ class MainWindow(QWidget):
             return
         try:
             # 只扫这一层：子文件夹功能用户明确不需要，不做的更省心
-            self.images = scanner.scan_folder(Path(self.config.folder))
+            self.images = scanner.scan_folder(
+                Path(self.config.folder), exclude=set(self.config.excluded)
+            )
         except (NotADirectoryError, OSError) as exc:
             self.images = []
             self.log(f"扫描文件夹失败：{exc}")
@@ -614,9 +685,10 @@ class MainWindow(QWidget):
 
     def _update_count_label(self) -> None:
         self.lbl_count.setText(f"{len(self.images)} 张")
-        self.lbl_count.setToolTip(
-            f"文件夹里可用图片 {len(self.images)} 张（jpg / jpeg / png / bmp）"
-        )
+        tip = f"文件夹里可用图片 {len(self.images)} 张（jpg / jpeg / png / bmp）"
+        if self.excluded_count():
+            tip += f"\n另有 {self.excluded_count()} 张被你排除了，右键缩略图可恢复"
+        self.lbl_count.setToolTip(tip)
 
     def _set_running_ui(self, running: bool) -> None:
         """运行中小圆点亮起，暂停/未开始时熄灭——比纯文字更快看懂状态。"""

@@ -62,6 +62,13 @@ def test_scanner(folder: Path) -> list[Path]:
     check("扫描只收支持格式", names == ["a.jpg", "b.png", "c.bmp", "fake.png"], str(names))
     check("跳过空文件/非图片/隐藏文件",
           all(n not in names for n in ("empty.jpg", "note.txt", ".hidden.jpg")))
+
+    kept = [p.name for p in scanner.scan_folder(folder, exclude={str(folder / "a.jpg")})]
+    check("排除名单里的图不会进列表", kept == ["b.png", "c.bmp", "fake.png"], str(kept))
+
+    upper = [p.name for p in scanner.scan_folder(
+        folder, exclude={str(folder / "A.JPG").upper()})]
+    check("排除名单大小写不同也能生效", "a.jpg" not in upper, str(upper))
     return images
 
 
@@ -249,6 +256,23 @@ def test_window(app: QApplication, folder: Path, tmp: Path) -> None:
     check("启动即轮换开关写进配置", cfg.auto_start is True)
     window.chk_autorotate.click()
     check("再点一次关掉", cfg.auto_start is False)
+
+    # M4：不看这张（排除名单）
+    window.combo_order.setCurrentIndex(window.combo_order.findData("sequential"))
+    all_names = {p.name for p in window.images}
+    dropped = window._current_image.name
+    window.exclude_current()
+    left = {p.name for p in window.images}
+    check("被排除的图从列表里消失", dropped not in left, f"{dropped} / {sorted(left)}")
+    check("排除后自动换成别的图",
+          window._current_image is not None and window._current_image.name != dropped,
+          window._current_image.name if window._current_image else "None")
+    check("排除名单写进配置",
+          any(Path(p).name == dropped for p in cfg.excluded), str(cfg.excluded))
+
+    window.restore_excluded()
+    check("恢复后图片全回来", {p.name for p in window.images} == all_names)
+    check("恢复后名单清空", cfg.excluded == [])
 
     window.shutdown()
     window.deleteLater()
