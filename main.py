@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from core.config import Config
 from ui.main_window import MainWindow
+from ui.theme import apply_theme
 from ui.tray import TrayIcon
 
 
@@ -21,6 +22,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("桌面壁纸切换器")
     app.setApplicationDisplayName("桌面壁纸切换器")
+    apply_theme(app)  # 深色主题 + 字体 + 应用图标
     # 关掉主窗口不等于退出程序，托盘还要继续跑
     app.setQuitOnLastWindowClosed(False)
 

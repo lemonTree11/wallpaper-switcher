@@ -12,8 +12,8 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFileDialog,
-    QFormLayout,
-    QGroupBox,
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -29,6 +29,7 @@ from core import scanner
 from core.config import Config
 from core.scheduler import RotationScheduler
 from core.setter import STYLE_LABELS, STYLES, apply_style, set_desktop
+from ui.theme import app_icon, apply_dark_title_bar
 
 # 文件夹内容可能在别处被增删，每隔一段时间重新扫一遍
 RESCAN_INTERVAL = 300
@@ -44,6 +45,7 @@ class MainWindow(QWidget):
         self._last_scan = 0.0
         self._current_image: Path | None = None
         self.tray = None          # 由 main.py 挂上，这里只做弱引用
+        self._title_bar_done = False   # 深色标题栏只设一次
 
         self.scheduler = RotationScheduler(self)
         self.scheduler.due.connect(self.switch_next)
@@ -54,80 +56,136 @@ class MainWindow(QWidget):
         self.reload_images(silent=True)
 
     # ------------------------------------------------------------------ UI
-    def _build_ui(self) -> None:
-        self.setWindowTitle("桌面壁纸切换器 · M2")
-        self.resize(560, 520)
+    def _card(self, title: str) -> tuple[QFrame, QVBoxLayout]:
+        """统一的卡片容器：深色底、细边框、圆角，内部竖排。"""
+        card = QFrame(self)
+        card.setObjectName("Card")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(16, 14, 16, 16)
+        layout.setSpacing(10)
+        if title:
+            label = QLabel(title, card)
+            label.setObjectName("CardTitle")
+            layout.addWidget(label)
+        return card, layout
 
-        # --- 文件夹 ---
-        self.edit_folder = QLineEdit(self)
+    def _build_ui(self) -> None:
+        self.setWindowTitle("桌面壁纸切换器")
+        self.resize(620, 680)
+        self.setMinimumWidth(560)
+        icon = app_icon()
+        if not icon.isNull():
+            self.setWindowIcon(icon)
+
+        # --- 顶部标题 ---
+        logo = QLabel(self)
+        if not icon.isNull():
+            logo.setPixmap(icon.pixmap(40, 40))
+        title = QLabel("桌面壁纸切换器", self)
+        title.setObjectName("Title")
+        subtitle = QLabel("选一个文件夹，让它自己慢慢换", self)
+        subtitle.setObjectName("Subtitle")
+        title_box = QVBoxLayout()
+        title_box.setSpacing(2)
+        title_box.addWidget(title)
+        title_box.addWidget(subtitle)
+
+        header = QHBoxLayout()
+        header.setSpacing(12)
+        header.addWidget(logo)
+        header.addLayout(title_box)
+        header.addStretch(1)
+
+        # --- 卡片一：文件夹 ---
+        card_folder, folder_box = self._card("壁纸文件夹")
+        self.edit_folder = QLineEdit(card_folder)
         self.edit_folder.setReadOnly(True)
         self.edit_folder.setPlaceholderText("还没有选择文件夹")
-        self.btn_browse = QPushButton("选择文件夹…", self)
+        self.btn_browse = QPushButton("选择…", card_folder)
+        self.btn_browse.setToolTip("选择一个本地文件夹作为壁纸来源")
         self.btn_browse.clicked.connect(self.choose_folder)
 
         folder_row = QHBoxLayout()
+        folder_row.setSpacing(8)
         folder_row.addWidget(self.edit_folder, 1)
         folder_row.addWidget(self.btn_browse)
+        folder_box.addLayout(folder_row)
 
-        # --- 参数 ---
-        self.spin_interval = QSpinBox(self)
+        self.lbl_count = QLabel("已载入 0 张图片", card_folder)
+        self.lbl_count.setObjectName("CountValue")
+        self.chk_recursive = QCheckBox("包含子文件夹", card_folder)
+        self.chk_recursive.toggled.connect(self._on_recursive_changed)
+        count_row = QHBoxLayout()
+        count_row.addWidget(self.lbl_count)
+        count_row.addStretch(1)
+        count_row.addWidget(self.chk_recursive)
+        folder_box.addLayout(count_row)
+
+        # --- 卡片二：轮换设置 ---
+        card_settings, settings_box = self._card("轮换设置")
+        self.spin_interval = QSpinBox(card_settings)
         self.spin_interval.setRange(1, 1440)
         self.spin_interval.setSuffix(" 分钟")
         self.spin_interval.valueChanged.connect(self._on_interval_changed)
 
-        self.combo_style = QComboBox(self)
+        self.combo_style = QComboBox(card_settings)
         for key in STYLES:
             self.combo_style.addItem(STYLE_LABELS[key], key)
         self.combo_style.currentIndexChanged.connect(self._on_style_changed)
 
-        self.chk_recursive = QCheckBox("包含子文件夹", self)
-        self.chk_recursive.toggled.connect(self._on_recursive_changed)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(10)
+        grid.addWidget(QLabel("切换间隔", card_settings), 0, 0)
+        grid.addWidget(self.spin_interval, 0, 1)
+        grid.addWidget(QLabel("填充方式", card_settings), 1, 0)
+        grid.addWidget(self.combo_style, 1, 1)
+        grid.setColumnStretch(1, 1)
+        settings_box.addLayout(grid)
 
-        form = QFormLayout()
-        form.addRow("切换间隔", self.spin_interval)
-        form.addRow("填充方式", self.combo_style)
-        form.addRow("", self.chk_recursive)
-
-        # --- 操作按钮 ---
-        self.btn_toggle = QPushButton("开始轮换", self)
+        self.btn_toggle = QPushButton("开始轮换", card_settings)
+        self.btn_toggle.setObjectName("Primary")
         self.btn_toggle.clicked.connect(self.toggle_rotation)
-        self.btn_next = QPushButton("下一张", self)
+        self.btn_next = QPushButton("下一张", card_settings)
         self.btn_next.clicked.connect(self.switch_next)
+        action_row = QHBoxLayout()
+        action_row.setSpacing(10)
+        action_row.addWidget(self.btn_toggle, 2)
+        action_row.addWidget(self.btn_next, 1)
+        settings_box.addLayout(action_row)
 
-        btn_row = QHBoxLayout()
-        btn_row.addWidget(self.btn_toggle)
-        btn_row.addWidget(self.btn_next)
+        # --- 卡片三：运行状态 ---
+        card_status, status_box = self._card("运行状态")
+        self.lbl_current = QLabel("当前：—", card_status)
+        self.lbl_current.setObjectName("CurrentName")
+        self.lbl_current.setTextInteractionFlags(Qt.TextSelectableByMouse)
 
-        # --- 状态 ---
-        self.lbl_count = QLabel("已载入 0 张图片", self)
-        self.lbl_current = QLabel("当前：—", self)
-        self.lbl_countdown = QLabel("下次切换：未开始", self)
-        for label in (self.lbl_count, self.lbl_current, self.lbl_countdown):
-            label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.lbl_countdown = QLabel("—", card_status)
+        self.lbl_countdown.setObjectName("Countdown")
+        self.lbl_countdown.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        caption = QLabel("下次切换", card_status)
+        caption.setObjectName("CardTitle")
 
-        # --- 日志 ---
-        self.log_box = QPlainTextEdit(self)
+        status_box.addWidget(self.lbl_current)
+        status_box.addWidget(caption)
+        status_box.addWidget(self.lbl_countdown)
+
+        # --- 卡片四：日志 ---
+        card_log, log_box_layout = self._card("日志")
+        self.log_box = QPlainTextEdit(card_log)
         self.log_box.setReadOnly(True)
         self.log_box.setMaximumBlockCount(200)
-        self.log_box.setPlaceholderText("运行日志")
-
-        box_settings = QGroupBox("壁纸来源与参数", self)
-        box_layout = QVBoxLayout(box_settings)
-        box_layout.addLayout(folder_row)
-        box_layout.addLayout(form)
-
-        box_status = QGroupBox("运行状态", self)
-        status_layout = QVBoxLayout(box_status)
-        status_layout.addWidget(self.lbl_count)
-        status_layout.addWidget(self.lbl_current)
-        status_layout.addWidget(self.lbl_countdown)
-        status_layout.addLayout(btn_row)
+        self.log_box.setPlaceholderText("运行日志会显示在这里")
+        log_box_layout.addWidget(self.log_box)
 
         root = QVBoxLayout(self)
-        root.addWidget(box_settings)
-        root.addWidget(box_status)
-        root.addWidget(QLabel("日志", self))
-        root.addWidget(self.log_box, 1)
+        root.setContentsMargins(20, 18, 20, 20)
+        root.setSpacing(12)
+        root.addLayout(header)
+        root.addWidget(card_folder)
+        root.addWidget(card_settings)
+        root.addWidget(card_status)
+        root.addWidget(card_log, 1)
 
     # -------------------------------------------------------------- 配置回填
     def _apply_config(self) -> None:
@@ -277,9 +335,9 @@ class MainWindow(QWidget):
     # -------------------------------------------------------------- 状态/日志
     def _update_countdown(self, seconds: int) -> None:
         if seconds < 0:
-            self.lbl_countdown.setText("下次切换：未开始")
+            self.lbl_countdown.setText("—")
             return
-        self.lbl_countdown.setText(f"下次切换：{seconds // 60:02d}:{seconds % 60:02d}")
+        self.lbl_countdown.setText(f"{seconds // 60:02d}:{seconds % 60:02d}")
 
     def log(self, message: str) -> None:
         self.log_box.appendPlainText(f"[{time.strftime('%H:%M:%S')}] {message}")
@@ -287,6 +345,12 @@ class MainWindow(QWidget):
     # -------------------------------------------------------------- 生命周期
     def attach_tray(self, tray) -> None:
         self.tray = tray
+
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt 命名)
+        super().showEvent(event)
+        if not self._title_bar_done:
+            self._title_bar_done = True
+            apply_dark_title_bar(self)
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt 命名)
         # 有托盘且允许最小化时，关闭按钮只隐藏窗口，轮换继续跑

@@ -16,6 +16,9 @@ config.json
 cache/
 *.log
 
+# 壁纸素材（本地使用，约 40MB，不推仓库）
+wallpapers/
+
 # 编辑器 / 系统
 .vscode/
 .idea/

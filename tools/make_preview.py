@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from core.config import Config  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
+from ui.theme import apply_theme  # noqa: E402
 
 
 def main() -> int:
@@ -26,12 +27,18 @@ def main() -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
 
     app = QApplication(sys.argv[:1])
-    # 用系统自带壁纸目录做样例，只扫描不切换
-    sample = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Web" / "Wallpaper" / "Theme1"
+    apply_theme(app)
+
+    sample = ROOT / "wallpapers"
     config = Config(folder=str(sample) if sample.is_dir() else "", interval_minutes=15)
 
     window = MainWindow(config)
-    window.resize(600, 560)
+    # 造几条真实运行过的日志，让预览图能看出日志区效果
+    window.log("扫描完成，可用图片 %d 张" % len(window.images))
+    window.log("已切换：01-自然-黑沙滩晨雾.jpg")
+    window.lbl_current.setText("当前：01-自然-黑沙滩晨雾.jpg")
+    window.lbl_countdown.setText("14:52")
+    window.resize(620, 680)
     window.show()
     app.processEvents()
 
