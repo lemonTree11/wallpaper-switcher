@@ -1,0 +1,191 @@
+# -*- coding: utf-8 -*-
+"""M2 冒烟测试：扫描、续播、定时器、配置、界面装配。
+
+运行：
+    .venv\\Scripts\\python.exe tests\\smoke_test.py
+
+注意：这里用 offscreen 平台跑界面，并把 set_desktop 换成假函数，
+所以测试过程不会真的改你的桌面壁纸。
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # 无窗口环境也能测界面
+
+from PIL import Image  # noqa: E402
+from PySide6.QtCore import QEventLoop, QTimer  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from core import config as config_mod  # noqa: E402
+from core import scanner  # noqa: E402
+from core.config import Config  # noqa: E402
+from core.scheduler import RotationScheduler  # noqa: E402
+from core import setter  # noqa: E402
+import ui.main_window as mw_mod  # noqa: E402
+
+PASSED: list[str] = []
+FAILED: list[str] = []
+
+
+def check(name: str, condition: bool, detail: str = "") -> None:
+    if condition:
+        PASSED.append(name)
+        print(f"[PASS] {name} {detail}")
+    else:
+        FAILED.append(name)
+        print(f"[FAIL] {name} {detail}")
+
+
+def make_fixture(folder: Path) -> None:
+    """造一批有代表性的图片：正常图、需要转换的图、坏图、干扰文件。"""
+    Image.new("RGB", (64, 48), (200, 30, 30)).save(folder / "a.jpg")
+    Image.new("RGB", (64, 48), (30, 200, 30)).save(folder / "b.png")
+    Image.new("RGB", (64, 48), (30, 30, 200)).save(folder / "c.bmp")
+    Image.new("RGB", (64, 48), (120, 120, 30)).save(folder / "d.webp")  # Windows 不认
+    (folder / "fake.png").write_bytes((folder / "a.jpg").read_bytes())  # 改名的假 png
+    (folder / "empty.jpg").write_bytes(b"")                            # 0 字节
+    (folder / "note.txt").write_text("not an image", encoding="utf-8")  # 非图片
+    (folder / ".hidden.jpg").write_bytes((folder / "a.jpg").read_bytes())  # 隐藏文件
+
+
+def test_scanner(folder: Path) -> list[Path]:
+    images = scanner.scan_folder(folder)
+    names = [p.name for p in images]
+    check("扫描只收支持格式", names == ["a.jpg", "b.png", "c.bmp", "fake.png"], str(names))
+    check("跳过空文件/非图片/隐藏文件",
+          all(n not in names for n in ("empty.jpg", "note.txt", ".hidden.jpg")))
+    return images
+
+
+def test_resume(images: list[Path]) -> None:
+    check("按上次文件名续播", scanner.find_resume_index(images, "b.png") == 1)
+    check("上次的图被删了就从头开始",
+          scanner.find_resume_index(images, "gone.png") == 0)
+    check("顺序轮换到头回到 0", scanner.next_index(len(images) - 1, len(images)) == 0)
+
+
+def test_conversion(folder: Path, cache: Path) -> None:
+    check("识别改名的假 png", setter.needs_conversion(folder / "fake.png") is True)
+    check("正常 jpg 不需要转换", setter.needs_conversion(folder / "a.jpg") is False)
+    check("webp 需要转换", setter.needs_conversion(folder / "d.webp") is True)
+
+    converted = setter.prepare_image(folder / "d.webp", cache)
+    check("webp 转成了 jpg",
+          converted.suffix == ".jpg" and converted.exists() and converted.stat().st_size > 0,
+          str(converted.name))
+
+    try:
+        setter.prepare_image(folder / "empty.jpg", cache)
+        check("空文件应该报错", False)
+    except ValueError:
+        check("空文件被拦下", True)
+
+
+def test_config(tmp: Path) -> None:
+    path = tmp / "config.json"
+    cfg = Config(folder=str(tmp), interval_minutes=7, style="fit", last_path="x.jpg")
+    cfg.save(path)
+    loaded = Config.load(path)
+    check("配置存了能读回来",
+          loaded.interval_minutes == 7 and loaded.style == "fit" and loaded.last_path == "x.jpg")
+
+    path.write_text("{ 坏掉的 json", encoding="utf-8")
+    fallback = Config.load(path)
+    check("配置损坏时回落到默认值", fallback.interval_minutes == 30 and fallback.style == "fill")
+
+
+def test_scheduler(app: QApplication) -> None:
+    scheduler = RotationScheduler()
+    hits: list[float] = []
+    scheduler.due.connect(lambda: hits.append(time.monotonic()))
+
+    scheduler.start(1)  # 1 秒间隔
+    check("启动后处于运行状态", scheduler.is_running)
+
+    loop = QEventLoop()
+    QTimer.singleShot(2500, loop.quit)  # 观察 2.5 秒
+    loop.exec()
+    check("2.5 秒内按 1 秒间隔触发 2~3 次", 2 <= len(hits) <= 3, f"实际 {len(hits)} 次")
+
+    scheduler.pause()
+    check("暂停后不再运行且剩余时间为 -1",
+          not scheduler.is_running and scheduler.remaining_seconds() == -1)
+    scheduler.resume()
+    check("恢复后继续运行", scheduler.is_running)
+    scheduler.stop()
+    check("停止后归零", not scheduler.is_running)
+
+
+def test_window(app: QApplication, folder: Path, tmp: Path) -> None:
+    calls: list[tuple[str, str]] = []
+
+    def fake_set_desktop(image: Path, style: str = "fill", cache_dir=None) -> Path:
+        calls.append((image.name, style))
+        return image
+
+    mw_mod.set_desktop = fake_set_desktop  # 拦住真实改壁纸，只记录调用
+
+    cfg = Config(folder=str(folder), interval_minutes=1, style="fill")
+    window = mw_mod.MainWindow(cfg)
+    check("界面载入了图片数量", "4" in window.lbl_count.text(), window.lbl_count.text())
+
+    ok = window.switch_next()
+    check("下一张能切成功并记录调用", ok and calls and calls[-1][0] == "a.jpg", str(calls[-1:]))
+
+    window.switch_next()
+    check("第二次切到第二张", calls[-1][0] == "b.png", str(calls[-1:]))
+
+    window._on_style_changed()
+    check("改填充方式会重新应用到当前图",
+          len(calls) >= 3 and calls[-1][1] == cfg.style, str(calls[-1:]))
+
+    window.start_rotation()
+    check("开始轮换后按钮变暂停", "暂停" in window.btn_toggle.text(), window.btn_toggle.text())
+    check("开始轮换后定时器在跑", window.scheduler.is_running)
+    check("倒计时文案已更新", ":" in window.lbl_countdown.text(), window.lbl_countdown.text())
+
+    window.toggle_rotation()
+    check("再点一次变成暂停状态",
+          not window.scheduler.is_running and "继续" in window.btn_toggle.text())
+
+    window.shutdown()
+    window.deleteLater()
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory() as tmp_name:
+        tmp = Path(tmp_name)
+        fixture = tmp / "pics"
+        fixture.mkdir()
+        cache = tmp / "cache"
+        make_fixture(fixture)
+
+        # 让 Config.save() 写到临时目录，别碰用户真实配置
+        config_mod.CONFIG_FILE = tmp / "config.json"
+
+        app = QApplication.instance() or QApplication(sys.argv)
+
+        images = test_scanner(fixture)
+        test_resume(images)
+        test_conversion(fixture, cache)
+        test_config(tmp)
+        test_scheduler(app)
+        test_window(app, fixture, tmp)
+
+    print("\n" + "=" * 46)
+    print(f"通过 {len(PASSED)} 项，失败 {len(FAILED)} 项")
+    if FAILED:
+        print("失败项：" + "、".join(FAILED))
+    return 0 if not FAILED else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
