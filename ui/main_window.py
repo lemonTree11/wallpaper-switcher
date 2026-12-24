@@ -11,7 +11,6 @@ from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QCloseEvent, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -252,7 +251,9 @@ class MainWindow(QWidget):
         # 来源行只显示文件夹名，完整路径放 tooltip，长路径也不会把窗口撑宽
         self.lbl_folder = QLabel("还没有选择文件夹", card_now)
         self.lbl_folder.setObjectName("FolderName")
-        self.lbl_folder.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.lbl_count = QLabel("0 张", card_now)
+        self.lbl_count.setObjectName("Badge")
+        self.lbl_count.setAlignment(Qt.AlignCenter)
         self.btn_browse = QPushButton("更换", card_now)
         self.btn_browse.setObjectName("Ghost")
         self.btn_browse.setToolTip("选择一个本地文件夹作为壁纸来源")
@@ -260,20 +261,11 @@ class MainWindow(QWidget):
 
         folder_row = QHBoxLayout()
         folder_row.setSpacing(8)
-        folder_row.addWidget(self.lbl_folder, 1)
+        folder_row.addWidget(self.lbl_folder)
+        folder_row.addWidget(self.lbl_count)
+        folder_row.addStretch(1)
         folder_row.addWidget(self.btn_browse)
         now_box.addLayout(folder_row)
-
-        self.lbl_count = QLabel("0 张", card_now)
-        self.lbl_count.setObjectName("Badge")
-        self.chk_recursive = QCheckBox("包含子文件夹", card_now)
-        self.chk_recursive.toggled.connect(self._on_recursive_changed)
-        count_row = QHBoxLayout()
-        count_row.setSpacing(8)
-        count_row.addWidget(self.lbl_count)
-        count_row.addStretch(1)
-        count_row.addWidget(self.chk_recursive)
-        now_box.addLayout(count_row)
 
         # --- 卡片二：轮换设置（标签在上、控件在下，窄窗口也排得开） ---
         card_settings, settings_box = self._card()
@@ -303,17 +295,23 @@ class MainWindow(QWidget):
         grid.setColumnStretch(1, 3)
         settings_box.addLayout(grid)
 
-        self.btn_toggle = QPushButton("开始轮换", card_settings)
-        self.btn_toggle.setObjectName("Primary")
-        self.btn_toggle.setToolTip("按上面的间隔自动换壁纸")
-        self.btn_toggle.clicked.connect(self.toggle_rotation)
+        # 三个动作按使用频率排：下一张（最常用，主按钮）→ 上一张 → 开始/暂停轮换
         self.btn_next = QPushButton("下一张", card_settings)
+        self.btn_next.setObjectName("Primary")
         self.btn_next.setToolTip("立即换一张，并重新开始计时")
         self.btn_next.clicked.connect(self.switch_next)
+        self.btn_prev = QPushButton("上一张", card_settings)
+        self.btn_prev.setToolTip("退回上一张，并重新开始计时")
+        self.btn_prev.clicked.connect(self.switch_prev)
+        self.btn_toggle = QPushButton("开始轮换", card_settings)
+        self.btn_toggle.setToolTip("按上面的间隔自动换壁纸")
+        self.btn_toggle.clicked.connect(self.toggle_rotation)
+
         action_row = QHBoxLayout()
         action_row.setSpacing(8)
-        action_row.addWidget(self.btn_toggle, 2)
-        action_row.addWidget(self.btn_next, 1)
+        action_row.addWidget(self.btn_next, 4)
+        action_row.addWidget(self.btn_prev, 3)
+        action_row.addWidget(self.btn_toggle, 4)
         settings_box.addLayout(action_row)
 
         # --- 卡片三：日志（占剩余高度，窗口拉高时它会变长） ---
@@ -390,7 +388,6 @@ class MainWindow(QWidget):
         idx = self.combo_style.findData(self.config.style)
         if idx >= 0:
             self.combo_style.setCurrentIndex(idx)
-        self.chk_recursive.setChecked(bool(self.config.recursive))
         # 上次放的那张先拿来当缩略图，重启后不至于一片空白
         last = Path(self.config.last_path) if self.config.last_path else None
         if last and last.exists() and self._current_image is None:
@@ -418,7 +415,9 @@ class MainWindow(QWidget):
             self.lbl_folder.setText("还没有选择文件夹")
             self.lbl_folder.setToolTip("")
             return
-        self.lbl_folder.setText(Path(folder).name or folder)
+        name = Path(folder).name or folder
+        # 名字过长就截断，完整路径放 tooltip，别把"更换"按钮挤出窗口
+        self.lbl_folder.setText(name if len(name) <= 16 else name[:15] + "…")
         self.lbl_folder.setToolTip(folder)
 
     # -------------------------------------------------------------- 文件夹
@@ -442,7 +441,8 @@ class MainWindow(QWidget):
             self._update_count_label()
             return
         try:
-            self.images = scanner.scan_folder(Path(self.config.folder), self.config.recursive)
+            # 只扫这一层：子文件夹功能用户明确不需要，不做的更省心
+            self.images = scanner.scan_folder(Path(self.config.folder))
         except (NotADirectoryError, OSError) as exc:
             self.images = []
             self.log(f"扫描文件夹失败：{exc}")
@@ -501,6 +501,13 @@ class MainWindow(QWidget):
 
     def switch_next(self) -> bool:
         """切到下一张；坏图自动跳过，整轮都失败就停下来。"""
+        return self._switch(1)
+
+    def switch_prev(self) -> bool:
+        """退回上一张；坏图同样自动跳过。"""
+        return self._switch(-1)
+
+    def _switch(self, direction: int) -> bool:
         # 文件夹内容可能变了，隔一段时间重扫一次
         if self.config.folder and time.monotonic() - self._last_scan > RESCAN_INTERVAL:
             self.reload_images(silent=True)
@@ -510,8 +517,13 @@ class MainWindow(QWidget):
             return False
 
         total = len(self.images)
-        start = self.resume_index if self.index < 0 else scanner.next_index(self.index, total)
-        candidates = [(start + offset) % total for offset in range(total)]
+        if self.index < 0:
+            # 还没切过：前进从续播点开始，后退则先退一格
+            start = self.resume_index if direction > 0 else (self.resume_index - 1) % total
+        else:
+            start = (self.index + direction) % total
+
+        candidates = [(start + direction * offset) % total for offset in range(total)]
 
         for idx in candidates:
             image = self.images[idx]
@@ -567,11 +579,6 @@ class MainWindow(QWidget):
                 self.log(f"重新应用壁纸失败：{exc}")
         else:
             self.log(f"填充方式改为：{self.combo_style.currentText()}")
-
-    def _on_recursive_changed(self, checked: bool) -> None:
-        self.config.recursive = bool(checked)
-        self.config.save()
-        self.reload_images()
 
     # -------------------------------------------------------------- 状态/日志
     def _update_countdown(self, seconds: int) -> None:

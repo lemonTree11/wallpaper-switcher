@@ -15,7 +15,6 @@ CONFIG_FILE = CONFIG_DIR / "config.json"
 @dataclass
 class Config:
     folder: str = ""              # 壁纸文件夹
-    recursive: bool = False       # 是否包含子文件夹
     interval_minutes: int = 30    # 切换间隔（分钟）
     style: str = "fill"           # 填充方式，见 core.setter.STYLES
     last_path: str = ""           # 上次播放到的图片，用于续播

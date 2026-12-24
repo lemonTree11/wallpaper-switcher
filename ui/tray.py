@@ -22,17 +22,20 @@ class TrayIcon(QSystemTrayIcon):
         self.menu = QMenu()
         self.act_show = QAction("显示主窗口", self)
         self.act_next = QAction("下一张", self)
+        self.act_prev = QAction("上一张", self)
         self.act_toggle = QAction("暂停轮换", self)
         self.act_quit = QAction("退出", self)
 
         self.act_show.triggered.connect(self.show_window)
         self.act_next.triggered.connect(self._on_next)
+        self.act_prev.triggered.connect(self._on_prev)
         self.act_toggle.triggered.connect(self._on_toggle)
         self.act_quit.triggered.connect(self._on_quit)
 
         self.menu.addAction(self.act_show)
         self.menu.addSeparator()
         self.menu.addAction(self.act_next)
+        self.menu.addAction(self.act_prev)
         self.menu.addAction(self.act_toggle)
         self.menu.addSeparator()
         self.menu.addAction(self.act_quit)
@@ -59,6 +62,9 @@ class TrayIcon(QSystemTrayIcon):
 
     def _on_next(self) -> None:
         self.window.switch_next()
+
+    def _on_prev(self) -> None:
+        self.window.switch_prev()
 
     def _on_toggle(self) -> None:
         self.window.toggle_rotation()

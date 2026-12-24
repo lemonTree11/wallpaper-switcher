@@ -53,3 +53,10 @@ def next_index(current: int, total: int) -> int:
     if total <= 0:
         return 0
     return (current + 1) % total
+
+
+def prev_index(current: int, total: int) -> int:
+    """往回退一步；到第一张后再退就绕到最后一张。"""
+    if total <= 0:
+        return 0
+    return (current - 1) % total

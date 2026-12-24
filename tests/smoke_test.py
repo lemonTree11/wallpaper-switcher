@@ -70,6 +70,8 @@ def test_resume(images: list[Path]) -> None:
     check("上次的图被删了就从头开始",
           scanner.find_resume_index(images, "gone.png") == 0)
     check("顺序轮换到头回到 0", scanner.next_index(len(images) - 1, len(images)) == 0)
+    check("第一张再往回退到最后一张",
+          scanner.prev_index(0, len(images)) == len(images) - 1)
 
 
 def test_conversion(folder: Path, cache: Path) -> None:
@@ -142,6 +144,15 @@ def test_window(app: QApplication, folder: Path, tmp: Path) -> None:
 
     window.switch_next()
     check("第二次切到第二张", calls[-1][0] == "b.png", str(calls[-1:]))
+
+    ok = window.switch_prev()
+    check("上一张能退回第一张", ok and calls[-1][0] == "a.jpg", str(calls[-1:]))
+
+    window.switch_prev()
+    check("在第一张上再往回退会绕到最后一张",
+          calls[-1][0] == "fake.png", str(calls[-1:]))
+
+    check("已移除子文件夹开关", not hasattr(window, "chk_recursive"))
 
     window._on_style_changed()
     check("改填充方式会重新应用到当前图",
