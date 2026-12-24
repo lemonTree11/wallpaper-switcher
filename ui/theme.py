@@ -1,7 +1,11 @@
 # -*- coding: utf-8 -*-
-"""界面主题：深色配色 + QSS 样式表。
+"""界面主题：电影感深色调 + QSS 样式表。
 
-Qt 默认外观是「系统设置对话框」风格，重做视觉主要靠两件事：
+配色思路是"青橙调"（teal & orange）——阴影压成偏蓝的近黑，高光用暖琥珀色，
+两者对比就是电影调色最常见的骨架。交互色只留一个琥珀，青色只做点缀（运行状态点），
+避免颜色打架。
+
+Qt 默认外观是"系统设置对话框"风格，重做视觉主要靠两件事：
 1. 切到 Fusion 风格，保证各控件绘制基准一致，QSS 才吃得进去；
 2. 用 QSS 定义颜色、圆角、间距、悬停态；自定义控件靠 objectName 区分。
 """
@@ -22,76 +26,37 @@ ICON_PNG = ASSETS / "app.png"
 ICON_TRAY = ASSETS / "tray.png"
 ASSET_URL = ASSETS.as_posix()   # QSS 里 url() 用正斜杠最稳
 
-# 配色：深炭灰底 + 暖金强调色，和图标一致
-BG = "#12141a"
-CARD = "#1a1d24"
-FIELD = "#20242d"
-BORDER = "#2a2f3a"
-TEXT = "#e8ebf0"
-MUTED = "#98a1b0"
-ACCENT = "#d6a648"
-ACCENT_HOVER = "#e4b95e"
-ACCENT_DOWN = "#c1953c"
-DARK_TEXT = "#1a1205"
-OK = "#57c08a"
+# 电影感配色：近黑偏蓝的底 + 暖琥珀高光 + 极少量青色点缀
+BG_TOP = "#0d141c"
+BG_BOTTOM = "#070a0e"
+CARD = "#101720"
+CARD_HI = "#131b25"
+FIELD = "#161f29"
+BORDER = "#1f2b36"
+BORDER_HI = "#2c3d4a"
+TEXT = "#e8edf3"
+MUTED = "#8593a4"
+ACCENT = "#e3a75e"
+ACCENT_HOVER = "#efba76"
+ACCENT_DOWN = "#c98f47"
+DARK_TEXT = "#191106"
+TEAL = "#4fb3c0"
 
 QSS = f"""
 QWidget {{
-    background-color: {BG};
-    color: {TEXT};
-    font-size: 13px;
-}}
-
-QLabel {{
     background: transparent;
-}}
-
-QLabel#Title {{
-    font-size: 18px;
-    font-weight: 600;
     color: {TEXT};
-}}
-
-QLabel#Subtitle {{
     font-size: 12px;
-    color: {MUTED};
-}}
-
-QLabel#CardTitle {{
-    font-size: 12px;
-    color: {MUTED};
-    padding-left: 2px;
-}}
-
-QLabel#Countdown {{
-    font-size: 26px;
-    font-weight: 600;
-    color: {ACCENT};
-}}
-
-QLabel#CountValue {{
-    font-size: 13px;
-    color: {TEXT};
-}}
-
-QLabel#CurrentName {{
-    font-size: 13px;
-    color: {MUTED};
-}}
-
-QFrame#Card {{
-    background-color: {CARD};
-    border: 1px solid {BORDER};
-    border-radius: 12px;
 }}
 
 QFrame#Window {{
-    background-color: {BG};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                stop:0 {BG_TOP}, stop:1 {BG_BOTTOM});
     border: 1px solid {BORDER};
 }}
 
 QFrame#TitleBar {{
-    background-color: #15171e;
+    background: transparent;
     border: none;
     border-bottom: 1px solid {BORDER};
 }}
@@ -109,24 +74,69 @@ QToolButton#WinBtn, QToolButton#CloseBtn {{
 }}
 
 QToolButton#WinBtn:hover {{
-    background-color: #262b35;
+    background-color: #1d2832;
 }}
 
 QToolButton#CloseBtn:hover {{
-    background-color: #d64545;
+    background-color: #b8443f;
 }}
 
-QSizeGrip {{
-    background: transparent;
-    width: 12px;
-    height: 12px;
+QFrame#Card {{
+    background-color: {CARD};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+}}
+
+QLabel#CardTitle {{
+    font-size: 11px;
+    color: {MUTED};
+}}
+
+QLabel#Caption {{
+    font-size: 11px;
+    color: {MUTED};
+}}
+
+QLabel#FieldLabel {{
+    font-size: 11px;
+    color: {MUTED};
+}}
+
+QLabel#CurrentName {{
+    font-size: 12px;
+    color: {TEXT};
+}}
+
+QLabel#FolderName {{
+    font-size: 12px;
+    color: {MUTED};
+}}
+
+QLabel#Countdown {{
+    font-size: 22px;
+    font-weight: 600;
+    color: {ACCENT};
+}}
+
+QLabel#Badge {{
+    font-size: 11px;
+    color: {MUTED};
+    background-color: {FIELD};
+    border: 1px solid {BORDER};
+    border-radius: 9px;
+    padding: 1px 8px;
+}}
+
+QLabel#Dot {{
+    color: {TEAL};
+    font-size: 12px;
 }}
 
 QLineEdit {{
     background-color: {FIELD};
     border: 1px solid {BORDER};
-    border-radius: 8px;
-    padding: 8px 10px;
+    border-radius: 7px;
+    padding: 7px 9px;
     selection-background-color: {ACCENT};
     selection-color: {DARK_TEXT};
 }}
@@ -138,17 +148,17 @@ QLineEdit:focus {{
 QSpinBox, QComboBox {{
     background-color: {FIELD};
     border: 1px solid {BORDER};
-    border-radius: 8px;
-    padding: 7px 10px;
+    border-radius: 7px;
+    padding: 6px 9px;
     min-height: 18px;
 }}
 
 QSpinBox {{
-    padding-right: 26px;
+    padding-right: 24px;
 }}
 
 QComboBox {{
-    padding-right: 30px;
+    padding-right: 28px;
 }}
 
 QSpinBox:focus, QComboBox:focus {{
@@ -160,52 +170,19 @@ QComboBox::drop-down {{
     subcontrol-position: center right;
     border: none;
     background: transparent;
-    width: 26px;
+    width: 24px;
 }}
 
 QComboBox::down-arrow {{
     image: url("{ASSET_URL}/chevron_down.png");
-    width: 12px;
-    height: 12px;
-}}
-
-QSpinBox::up-button, QSpinBox::down-button {{
-    subcontrol-origin: border;
-    width: 20px;
-    background: transparent;
-    border: none;
-}}
-
-QSpinBox::up-button {{
-    subcontrol-position: top right;
-    margin: 4px 4px 0px 0px;
-}}
-
-QSpinBox::down-button {{
-    subcontrol-position: bottom right;
-    margin: 0px 4px 4px 0px;
-}}
-
-QSpinBox::up-arrow {{
-    image: url("{ASSET_URL}/spin_up.png");
-    width: 8px;
-    height: 8px;
-}}
-
-QSpinBox::down-arrow {{
-    image: url("{ASSET_URL}/spin_down.png");
-    width: 8px;
-    height: 8px;
-}}
-
-QSpinBox::up-arrow:hover, QSpinBox::down-arrow:hover {{
-    width: 9px;
-    height: 9px;
+    width: 11px;
+    height: 11px;
 }}
 
 QComboBox QAbstractItemView {{
-    background-color: {FIELD};
-    border: 1px solid {BORDER};
+    background-color: {CARD_HI};
+    border: 1px solid {BORDER_HI};
+    border-radius: 8px;
     selection-background-color: {ACCENT};
     selection-color: {DARK_TEXT};
     outline: none;
@@ -213,26 +190,55 @@ QComboBox QAbstractItemView {{
 }}
 
 QComboBox QAbstractItemView::item {{
-    min-height: 28px;
+    min-height: 26px;
     padding-left: 6px;
-    border-radius: 6px;
+    border-radius: 5px;
+}}
+
+QSpinBox::up-button, QSpinBox::down-button {{
+    subcontrol-origin: border;
+    width: 18px;
+    background: transparent;
+    border: none;
+}}
+
+QSpinBox::up-button {{
+    subcontrol-position: top right;
+    margin: 3px 3px 0px 0px;
+}}
+
+QSpinBox::down-button {{
+    subcontrol-position: bottom right;
+    margin: 0px 3px 3px 0px;
+}}
+
+QSpinBox::up-arrow {{
+    image: url("{ASSET_URL}/spin_up.png");
+    width: 7px;
+    height: 7px;
+}}
+
+QSpinBox::down-arrow {{
+    image: url("{ASSET_URL}/spin_down.png");
+    width: 7px;
+    height: 7px;
 }}
 
 QPushButton {{
     background-color: {FIELD};
     border: 1px solid {BORDER};
-    border-radius: 8px;
-    padding: 9px 16px;
+    border-radius: 7px;
+    padding: 8px 14px;
     color: {TEXT};
 }}
 
 QPushButton:hover {{
-    background-color: #262b35;
-    border: 1px solid #333a46;
+    background-color: #1d2832;
+    border: 1px solid {BORDER_HI};
 }}
 
 QPushButton:pressed {{
-    background-color: #1b1f27;
+    background-color: #131b23;
 }}
 
 QPushButton#Primary {{
@@ -240,6 +246,7 @@ QPushButton#Primary {{
     border: none;
     color: {DARK_TEXT};
     font-weight: 600;
+    padding: 9px 14px;
 }}
 
 QPushButton#Primary:hover {{
@@ -250,17 +257,35 @@ QPushButton#Primary:pressed {{
     background-color: {ACCENT_DOWN};
 }}
 
-QCheckBox {{
-    spacing: 8px;
+QPushButton#Ghost {{
+    background: transparent;
+    border: 1px solid {BORDER};
     color: {MUTED};
+    padding: 6px 10px;
+}}
+
+QPushButton#Ghost:hover {{
+    color: {TEXT};
+    border: 1px solid {BORDER_HI};
+    background-color: #16202a;
+}}
+
+QCheckBox {{
+    spacing: 7px;
+    color: {MUTED};
+    font-size: 11px;
 }}
 
 QCheckBox::indicator {{
-    width: 16px;
-    height: 16px;
+    width: 14px;
+    height: 14px;
     border-radius: 4px;
-    border: 1px solid #3a4150;
+    border: 1px solid #34434f;
     background-color: {FIELD};
+}}
+
+QCheckBox::indicator:hover {{
+    border: 1px solid {BORDER_HI};
 }}
 
 QCheckBox::indicator:checked {{
@@ -269,13 +294,13 @@ QCheckBox::indicator:checked {{
 }}
 
 QPlainTextEdit {{
-    background-color: #0e1015;
+    background-color: #0a1016;
     border: 1px solid {BORDER};
-    border-radius: 10px;
-    padding: 8px;
-    color: #b9c2d0;
+    border-radius: 8px;
+    padding: 6px 8px;
+    color: #9fadbd;
     font-family: Consolas, "Microsoft YaHei UI", monospace;
-    font-size: 12px;
+    font-size: 11px;
 }}
 
 QScrollArea {{
@@ -289,30 +314,30 @@ QScrollArea > QWidget > QWidget {{
 
 QScrollBar:vertical {{
     background: transparent;
-    width: 10px;
-    margin: 4px 2px 4px 2px;
+    width: 8px;
+    margin: 2px;
 }}
 
 QScrollBar::handle:vertical {{
-    background: #333a46;
-    border-radius: 5px;
-    min-height: 24px;
+    background: #26333f;
+    border-radius: 4px;
+    min-height: 22px;
 }}
 
 QScrollBar::handle:vertical:hover {{
-    background: #414a59;
+    background: #354552;
 }}
 
 QScrollBar:horizontal {{
     background: transparent;
-    height: 10px;
-    margin: 2px 4px 2px 4px;
+    height: 8px;
+    margin: 2px;
 }}
 
 QScrollBar::handle:horizontal {{
-    background: #333a46;
-    border-radius: 5px;
-    min-width: 24px;
+    background: #26333f;
+    border-radius: 4px;
+    min-width: 22px;
 }}
 
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
@@ -323,23 +348,29 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
     width: 0;
 }}
 
+QSizeGrip {{
+    background: transparent;
+    width: 12px;
+    height: 12px;
+}}
+
 QToolTip {{
-    background-color: {FIELD};
+    background-color: {CARD_HI};
     color: {TEXT};
-    border: 1px solid {BORDER};
-    padding: 6px 8px;
+    border: 1px solid {BORDER_HI};
+    padding: 5px 8px;
 }}
 
 QMenu {{
     background-color: {CARD};
-    border: 1px solid {BORDER};
-    border-radius: 10px;
-    padding: 6px;
+    border: 1px solid {BORDER_HI};
+    border-radius: 8px;
+    padding: 5px;
 }}
 
 QMenu::item {{
-    padding: 8px 24px 8px 14px;
-    border-radius: 6px;
+    padding: 7px 22px 7px 12px;
+    border-radius: 5px;
     color: {TEXT};
 }}
 
@@ -351,7 +382,11 @@ QMenu::item:selected {{
 QMenu::separator {{
     height: 1px;
     background: {BORDER};
-    margin: 5px 8px;
+    margin: 4px 6px;
+}}
+
+QDialog, QMessageBox {{
+    background-color: {CARD};
 }}
 """
 
@@ -388,10 +423,10 @@ def apply_theme(app: QApplication) -> None:
 
 
 def apply_dark_title_bar(widget) -> None:
-    """让 Windows 自带的标题栏也变深色，否则深色内容顶着一条亮白标题栏很割裂。
+    """原生标题栏染色（Windows 10 18985+ / Windows 11 才生效）。
 
-    走 DwmSetWindowAttribute：20 是 Windows 10 20H1 之后的属性，19 是更早的预览期编号，
-    两个都试一遍，都失败就静默放弃（不影响功能，只是标题栏保持系统配色）。
+    本程序主窗口现在是无边框自绘标题栏，这个函数只是给可能出现的原生小窗
+    （比如自建的对话框）兜底；老系统上调用会失败，静默忽略即可。
     """
     if sys.platform != "win32":
         return

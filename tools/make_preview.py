@@ -33,11 +33,19 @@ def main() -> int:
     config = Config(folder=str(sample) if sample.is_dir() else "", interval_minutes=15)
 
     window = MainWindow(config)
-    # 造几条真实运行过的日志，让预览图能看出日志区效果
-    window.log("扫描完成，可用图片 %d 张" % len(window.images))
-    window.log("已切换：01-自然-黑沙滩晨雾.jpg")
-    window.lbl_current.setText("当前：01-自然-黑沙滩晨雾.jpg")
+    # 造一份"正在轮换"的状态，让预览图能看出真实运行时的样子
+    hero = ROOT / "wallpapers" / "05-电影-风暴黑沙滩.jpg"
+    if not hero.exists():
+        candidates = sorted((ROOT / "wallpapers").glob("*.jpg"))
+        hero = candidates[0] if candidates else None
+    if hero is not None:
+        window.preview.set_image(hero)
+        window.lbl_current.setText(hero.name)
     window.lbl_countdown.setText("14:52")
+    window.lbl_dot.show()
+    window.btn_toggle.setText("暂停轮换")
+    window.log("扫描完成，可用图片 %d 张" % len(window.images))
+    window.log("已切换：%s" % (hero.name if hero else "—"))
     window.show()
     app.processEvents()
 
