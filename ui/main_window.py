@@ -193,6 +193,8 @@ class MainWindow(QWidget):
         """统一的卡片容器：深色底、细边框、圆角，内部竖排。"""
         card = QFrame(self)
         card.setObjectName("Card")
+        # 卡片按内容高度固定，多出来的空间留给折叠区，不然卡片会被拉高、内容散开
+        card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         layout = QVBoxLayout(card)
         layout.setContentsMargins(12, 10, 12, 11)
         layout.setSpacing(7)
@@ -307,31 +309,53 @@ class MainWindow(QWidget):
         self.btn_toggle.setToolTip("按上面的间隔自动换壁纸")
         self.btn_toggle.clicked.connect(self.toggle_rotation)
 
+        # 位置按用户习惯：上一张在左、下一张在右（主按钮），中间放轮换开关
         action_row = QHBoxLayout()
         action_row.setSpacing(8)
-        action_row.addWidget(self.btn_next, 4)
-        action_row.addWidget(self.btn_prev, 3)
-        action_row.addWidget(self.btn_toggle, 4)
+        action_row.addWidget(self.btn_prev, 1)
+        action_row.addWidget(self.btn_toggle, 1)
+        action_row.addWidget(self.btn_next, 1)
         settings_box.addLayout(action_row)
 
-        # --- 卡片三：日志（占剩余高度，窗口拉高时它会变长） ---
-        card_log, log_box_layout = self._card("日志")
+        # --- 日志：默认折叠成一行「查看日志」，需要排查时再展开 ---
+        card_log, log_box_layout = self._card()
+        self.card_log = card_log
         self.log_box = QPlainTextEdit(card_log)
         self.log_box.setReadOnly(True)
         self.log_box.setMaximumBlockCount(200)
         self.log_box.setPlaceholderText("运行日志会显示在这里")
-        self.log_box.setMinimumHeight(72)
+        self.log_box.setFixedHeight(120)
         log_box_layout.addWidget(self.log_box)
+        card_log.hide()
+
+        self.btn_log = QPushButton("查看日志 ▾", self)
+        self.btn_log.setObjectName("Link")
+        self.btn_log.setCheckable(True)
+        self.btn_log.setToolTip("展开或收起运行日志")
+        self.btn_log.clicked.connect(self.toggle_log)
+
+        self.lbl_last_log = QLabel("", self)
+        self.lbl_last_log.setObjectName("Caption")
+        self.lbl_last_log.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.lbl_last_log.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        footer.addWidget(self.btn_log)
+        footer.addWidget(self.lbl_last_log, 1)
+        footer.addSpacing(4)
 
         # 内容装在一个容器里，外面套滚动区：小屏幕（1280×720）也能正常用
         content = QWidget(self)
         content.setObjectName("Content")
         root = QVBoxLayout(content)
-        root.setContentsMargins(12, 11, 12, 10)
+        root.setContentsMargins(12, 11, 12, 8)
         root.setSpacing(8)
         root.addWidget(card_now)
         root.addWidget(card_settings)
-        root.addWidget(card_log, 1)
+        root.addWidget(card_log)
+        root.addStretch(1)
+        root.addLayout(footer)
 
         scroll = QScrollArea(self)
         scroll.setObjectName("Root")
@@ -374,12 +398,42 @@ class MainWindow(QWidget):
             return
         avail = screen.availableGeometry()
         width = min(440, max(360, avail.width() - 60))
-        height = min(470, max(380, avail.height() - 60))
+        height = min(350, max(300, avail.height() - 60))
         self.resize(width, height)
         self.move(
             avail.x() + max(0, (avail.width() - width) // 2),
             avail.y() + max(0, (avail.height() - height) // 3),
         )
+
+    # -------------------------------------------------------------- 日志折叠
+    def _elide_last_log(self) -> None:
+        """按实际宽度省略日志摘要，窗口拉宽拉窄都不会把字切一半。"""
+        text = getattr(self, "_last_log_text", "")
+        if not text:
+            self.lbl_last_log.setText("")
+            return
+        fm = self.lbl_last_log.fontMetrics()
+        width = max(40, self.lbl_last_log.width() - 6)
+        self.lbl_last_log.setText(fm.elidedText(text, Qt.ElideMiddle, width))
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._elide_last_log()
+
+    def toggle_log(self) -> None:
+        """折叠/展开日志区，并把窗口高度一起调整，避免拉出一大片空白。"""
+        expand = not self.card_log.isVisible()
+        self.card_log.setVisible(expand)
+        self.btn_log.setChecked(expand)
+        self.btn_log.setText("收起日志 ▴" if expand else "查看日志 ▾")
+
+        delta = self.card_log.sizeHint().height() + 8
+        target = self.height() + (delta if expand else -delta)
+        screen = self.screen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            target = min(target, avail.bottom() - self.y() - 6)
+        self.resize(self.width(), max(300, target))
 
     # -------------------------------------------------------------- 配置回填
     def _apply_config(self) -> None:
@@ -588,7 +642,12 @@ class MainWindow(QWidget):
         self.lbl_countdown.setText(f"{seconds // 60:02d}:{seconds % 60:02d}")
 
     def log(self, message: str) -> None:
-        self.log_box.appendPlainText(f"[{time.strftime('%H:%M:%S')}] {message}")
+        line = f"[{time.strftime('%H:%M:%S')}] {message}"
+        self.log_box.appendPlainText(line)
+        # 折叠状态下也能看到最后一条，不用为了确认"刚才成功了没"去展开日志
+        self._last_log_text = line
+        self._elide_last_log()
+        self.lbl_last_log.setToolTip(message)
 
     # -------------------------------------------------------------- 生命周期
     def attach_tray(self, tray) -> None:

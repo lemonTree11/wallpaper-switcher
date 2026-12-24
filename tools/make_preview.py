@@ -49,6 +49,10 @@ def main() -> int:
     window.show()
     app.processEvents()
 
+    if "--log" in sys.argv:          # 渲染"日志展开"状态，方便核对
+        window.toggle_log()
+        app.processEvents()
+
     window.grab().save(str(out))
     print(f"已输出：{out}")
     return 0

@@ -270,6 +270,22 @@ QPushButton#Ghost:hover {{
     background-color: #16202a;
 }}
 
+QPushButton#Link {{
+    background: transparent;
+    border: none;
+    color: {MUTED};
+    font-size: 11px;
+    padding: 4px 2px;
+}}
+
+QPushButton#Link:hover {{
+    color: {TEXT};
+}}
+
+QPushButton#Link:checked {{
+    color: {ACCENT};
+}}
+
 QCheckBox {{
     spacing: 7px;
     color: {MUTED};

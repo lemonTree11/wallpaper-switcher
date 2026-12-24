@@ -34,8 +34,8 @@ class TrayIcon(QSystemTrayIcon):
 
         self.menu.addAction(self.act_show)
         self.menu.addSeparator()
-        self.menu.addAction(self.act_next)
         self.menu.addAction(self.act_prev)
+        self.menu.addAction(self.act_next)
         self.menu.addAction(self.act_toggle)
         self.menu.addSeparator()
         self.menu.addAction(self.act_quit)
