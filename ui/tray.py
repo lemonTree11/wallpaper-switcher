@@ -6,12 +6,12 @@ from __future__ import annotations
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from ui.theme import app_icon
+from ui.theme import tray_icon
 
 
 class TrayIcon(QSystemTrayIcon):
     def __init__(self, window) -> None:
-        icon = app_icon()
+        icon = tray_icon()
         if icon.isNull():
             # 没有图标资源时退回系统图标，至少不会是一个空白托盘位
             icon = window.style().standardIcon(window.style().StandardPixmap.SP_DesktopIcon)

@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets"
 ICON_ICO = ASSETS / "app.ico"
 ICON_PNG = ASSETS / "app.png"
+ICON_TRAY = ASSETS / "tray.png"
 ASSET_URL = ASSETS.as_posix()   # QSS 里 url() 用正斜杠最稳
 
 # 配色：深炭灰底 + 暖金强调色，和图标一致
@@ -299,6 +300,13 @@ def app_icon() -> QIcon:
         if path.exists():
             return QIcon(str(path))
     return QIcon()
+
+
+def tray_icon() -> QIcon:
+    """托盘图标：透明底粗笔画版本，比应用图标在 16px 下更清楚。"""
+    if ICON_TRAY.exists():
+        return QIcon(str(ICON_TRAY))
+    return app_icon()
 
 
 def apply_theme(app: QApplication) -> None:

@@ -52,13 +52,37 @@ def triangle(path: Path, color: tuple[int, int, int], up: bool, size: int = 8) -
     img.save(path)
 
 
+def tray_mark(path: Path, size: int = 64) -> None:
+    """托盘专用图标：透明底 + 实心金色山形。
+
+    16×16 的托盘位里，细线稿会糊成一团，实心剪影才认得出，所以单独画一版。
+    """
+    s = size * SCALE
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    gold = (222, 172, 78, 255)
+
+    def poly(pts):
+        draw.polygon([(x * s, y * s) for x, y in pts], fill=gold)
+
+    # 后峰（矮一点，靠右）
+    poly([(0.44, 0.40), (0.82, 0.82), (0.14, 0.82)])
+    # 前峰（高，靠左），和后面那座交叠成山脊
+    poly([(0.38, 0.28), (0.70, 0.82), (0.06, 0.82)])
+    # 右上角一轮小太阳，和主图标呼应
+    cx, cy, r = 0.82 * s, 0.20 * s, 0.085 * s
+    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=gold)
+    img.resize((size, size), Image.LANCZOS).save(path)
+
+
 def main() -> int:
     ASSETS.mkdir(parents=True, exist_ok=True)
     chevron(ASSETS / "chevron_down.png", COLORS["muted"], 24, 24)
     chevron(ASSETS / "chevron_down_hover.png", COLORS["bright"], 24, 24)
     triangle(ASSETS / "spin_up.png", COLORS["muted"], up=True)
     triangle(ASSETS / "spin_down.png", COLORS["muted"], up=False)
-    for name in ("chevron_down", "chevron_down_hover", "spin_up", "spin_down"):
+    tray_mark(ASSETS / "tray.png")
+    for name in ("chevron_down", "chevron_down_hover", "spin_up", "spin_down", "tray"):
         p = ASSETS / f"{name}.png"
         print(f"{p.name}: {p.stat().st_size} B")
     return 0
