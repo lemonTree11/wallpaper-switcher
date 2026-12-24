@@ -75,6 +75,23 @@ def tray_mark(path: Path, size: int = 64) -> None:
     img.resize((size, size), Image.LANCZOS).save(path)
 
 
+def window_glyph(path: Path, kind: str, size: int = 12, color=(214, 219, 226)) -> None:
+    """自绘标题栏的最小化 / 关闭字形（用文字符号会有字体缺字风险，干脆画）。"""
+    s = size * SCALE
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    ink = color + (255,)
+    if kind == "min":
+        h = max(2, int(s * 0.09))
+        draw.line([(s * 0.22, s * 0.52), (s * 0.78, s * 0.52)], fill=ink, width=h)
+    elif kind == "close":
+        h = max(2, int(s * 0.09))
+        pad = s * 0.26
+        draw.line([(pad, pad), (s - pad, s - pad)], fill=ink, width=h)
+        draw.line([(s - pad, pad), (pad, s - pad)], fill=ink, width=h)
+    img.resize((size, size), Image.LANCZOS).save(path)
+
+
 def main() -> int:
     ASSETS.mkdir(parents=True, exist_ok=True)
     chevron(ASSETS / "chevron_down.png", COLORS["muted"], 24, 24)
@@ -82,7 +99,11 @@ def main() -> int:
     triangle(ASSETS / "spin_up.png", COLORS["muted"], up=True)
     triangle(ASSETS / "spin_down.png", COLORS["muted"], up=False)
     tray_mark(ASSETS / "tray.png")
-    for name in ("chevron_down", "chevron_down_hover", "spin_up", "spin_down", "tray"):
+    window_glyph(ASSETS / "win_min.png", "min")
+    window_glyph(ASSETS / "win_close.png", "close")
+    names = ("chevron_down", "chevron_down_hover", "spin_up", "spin_down",
+             "tray", "win_min", "win_close")
+    for name in names:
         p = ASSETS / f"{name}.png"
         print(f"{p.name}: {p.stat().st_size} B")
     return 0

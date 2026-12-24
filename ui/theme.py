@@ -85,6 +85,43 @@ QFrame#Card {{
     border-radius: 12px;
 }}
 
+QFrame#Window {{
+    background-color: {BG};
+    border: 1px solid {BORDER};
+}}
+
+QFrame#TitleBar {{
+    background-color: #15171e;
+    border: none;
+    border-bottom: 1px solid {BORDER};
+}}
+
+QLabel#TitleBarText {{
+    color: {MUTED};
+    font-size: 12px;
+}}
+
+QToolButton#WinBtn, QToolButton#CloseBtn {{
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 0px;
+}}
+
+QToolButton#WinBtn:hover {{
+    background-color: #262b35;
+}}
+
+QToolButton#CloseBtn:hover {{
+    background-color: #d64545;
+}}
+
+QSizeGrip {{
+    background: transparent;
+    width: 12px;
+    height: 12px;
+}}
+
 QLineEdit {{
     background-color: {FIELD};
     border: 1px solid {BORDER};
@@ -241,6 +278,15 @@ QPlainTextEdit {{
     font-size: 12px;
 }}
 
+QScrollArea {{
+    background: transparent;
+    border: none;
+}}
+
+QScrollArea > QWidget > QWidget {{
+    background: transparent;
+}}
+
 QScrollBar:vertical {{
     background: transparent;
     width: 10px;
@@ -257,8 +303,24 @@ QScrollBar::handle:vertical:hover {{
     background: #414a59;
 }}
 
+QScrollBar:horizontal {{
+    background: transparent;
+    height: 10px;
+    margin: 2px 4px 2px 4px;
+}}
+
+QScrollBar::handle:horizontal {{
+    background: #333a46;
+    border-radius: 5px;
+    min-width: 24px;
+}}
+
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
     height: 0;
+}}
+
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
+    width: 0;
 }}
 
 QToolTip {{
@@ -307,6 +369,12 @@ def tray_icon() -> QIcon:
     if ICON_TRAY.exists():
         return QIcon(str(ICON_TRAY))
     return app_icon()
+
+
+def asset_icon(name: str) -> QIcon:
+    """取 assets 下的小图标（窗口按钮、下拉箭头等）。"""
+    path = ASSETS / name
+    return QIcon(str(path)) if path.exists() else QIcon()
 
 
 def apply_theme(app: QApplication) -> None:

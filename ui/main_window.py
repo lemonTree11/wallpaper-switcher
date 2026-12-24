@@ -6,9 +6,10 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -20,7 +21,11 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
+    QSizeGrip,
+    QSizePolicy,
     QSpinBox,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -29,16 +34,84 @@ from core import scanner
 from core.config import Config
 from core.scheduler import RotationScheduler
 from core.setter import STYLE_LABELS, STYLES, apply_style, set_desktop
-from ui.theme import app_icon, apply_dark_title_bar
+from ui.theme import app_icon, apply_dark_title_bar, asset_icon
 
 # 文件夹内容可能在别处被增删，每隔一段时间重新扫一遍
 RESCAN_INTERVAL = 300
+
+
+class TitleBar(QFrame):
+    """自绘标题栏：按住拖动窗口，右侧是最小化与关闭。
+
+    为什么要自己画：Windows 10 1809 这类版本没有暗色标题栏的 DWM 支持，
+    系统标题栏只能保持亮色，压在深色内容上很割裂。整窗去掉边框、标题栏自绘，
+    外观才统一。
+    """
+
+    def __init__(self, window: "MainWindow") -> None:
+        super().__init__(window)
+        self.setObjectName("TitleBar")
+        self.setFixedHeight(38)
+        self._window = window
+        self._drag_offset = None
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 0, 8, 0)
+        row.setSpacing(8)
+
+        icon = app_icon()
+        if not icon.isNull():
+            logo = QLabel(self)
+            logo.setPixmap(icon.pixmap(18, 18))
+            logo.setFixedSize(18, 18)
+            row.addWidget(logo)
+
+        text = QLabel(window.windowTitle(), self)
+        text.setObjectName("TitleBarText")
+        row.addWidget(text)
+        row.addStretch(1)
+
+        self.btn_min = self._button("WinBtn", "win_min.png", "最小化")
+        self.btn_min.clicked.connect(window.showMinimized)
+        self.btn_close = self._button("CloseBtn", "win_close.png", "关闭（最小化到托盘）")
+        self.btn_close.clicked.connect(window.close)
+        row.addWidget(self.btn_min)
+        row.addWidget(self.btn_close)
+
+    def _button(self, object_name: str, icon_name: str, tip: str) -> QToolButton:
+        btn = QToolButton(self)
+        btn.setObjectName(object_name)
+        btn.setFixedSize(30, 26)
+        btn.setIcon(asset_icon(icon_name))
+        btn.setIconSize(QSize(12, 12))
+        btn.setToolTip(tip)
+        btn.setCursor(Qt.PointingHandCursor)
+        return btn
+
+    # 拖动：记住按下时鼠标与窗口左上角的差值，移动时按差值平移窗口
+    def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt 命名)
+        if event.button() == Qt.LeftButton:
+            self._drag_offset = (
+                event.globalPosition().toPoint() - self._window.frameGeometry().topLeft()
+            )
+            event.accept()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._drag_offset is not None and event.buttons() & Qt.LeftButton:
+            self._window.move(event.globalPosition().toPoint() - self._drag_offset)
+            event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        self._drag_offset = None
+        event.accept()
 
 
 class MainWindow(QWidget):
     def __init__(self, config: Config) -> None:
         super().__init__()
         self.config = config
+        # 无边框 + 自绘标题栏，避免系统亮色标题栏压在深色界面顶上
+        self.setWindowFlag(Qt.FramelessWindowHint, True)
         self.images: list[Path] = []
         self.index = -1           # 当前显示的图片下标，-1 表示还没设过
         self.resume_index = 0     # 从配置里恢复的起始位置
@@ -61,8 +134,8 @@ class MainWindow(QWidget):
         card = QFrame(self)
         card.setObjectName("Card")
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(16, 14, 16, 16)
-        layout.setSpacing(10)
+        layout.setContentsMargins(14, 11, 14, 13)
+        layout.setSpacing(8)
         if title:
             label = QLabel(title, card)
             label.setObjectName("CardTitle")
@@ -71,30 +144,10 @@ class MainWindow(QWidget):
 
     def _build_ui(self) -> None:
         self.setWindowTitle("桌面壁纸切换器")
-        self.resize(620, 680)
-        self.setMinimumWidth(560)
+        self.setMinimumWidth(420)
         icon = app_icon()
         if not icon.isNull():
             self.setWindowIcon(icon)
-
-        # --- 顶部标题 ---
-        logo = QLabel(self)
-        if not icon.isNull():
-            logo.setPixmap(icon.pixmap(40, 40))
-        title = QLabel("桌面壁纸切换器", self)
-        title.setObjectName("Title")
-        subtitle = QLabel("选一个文件夹，让它自己慢慢换", self)
-        subtitle.setObjectName("Subtitle")
-        title_box = QVBoxLayout()
-        title_box.setSpacing(2)
-        title_box.addWidget(title)
-        title_box.addWidget(subtitle)
-
-        header = QHBoxLayout()
-        header.setSpacing(12)
-        header.addWidget(logo)
-        header.addLayout(title_box)
-        header.addStretch(1)
 
         # --- 卡片一：文件夹 ---
         card_folder, folder_box = self._card("壁纸文件夹")
@@ -154,21 +207,32 @@ class MainWindow(QWidget):
         action_row.addWidget(self.btn_next, 1)
         settings_box.addLayout(action_row)
 
-        # --- 卡片三：运行状态 ---
+        # --- 卡片三：运行状态（左边当前图，右边倒计时，省一行高度） ---
         card_status, status_box = self._card("运行状态")
         self.lbl_current = QLabel("当前：—", card_status)
         self.lbl_current.setObjectName("CurrentName")
         self.lbl_current.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.lbl_current.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
 
         self.lbl_countdown = QLabel("—", card_status)
         self.lbl_countdown.setObjectName("Countdown")
         self.lbl_countdown.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.lbl_countdown.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
         caption = QLabel("下次切换", card_status)
         caption.setObjectName("CardTitle")
+        caption.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
-        status_box.addWidget(self.lbl_current)
-        status_box.addWidget(caption)
-        status_box.addWidget(self.lbl_countdown)
+        countdown_box = QVBoxLayout()
+        countdown_box.setSpacing(0)
+        countdown_box.addWidget(caption)
+        countdown_box.addWidget(self.lbl_countdown)
+
+        status_row = QHBoxLayout()
+        status_row.setSpacing(12)
+        status_row.addWidget(self.lbl_current, 1)
+        status_row.addLayout(countdown_box)
+        status_box.addLayout(status_row)
 
         # --- 卡片四：日志 ---
         card_log, log_box_layout = self._card("日志")
@@ -176,16 +240,66 @@ class MainWindow(QWidget):
         self.log_box.setReadOnly(True)
         self.log_box.setMaximumBlockCount(200)
         self.log_box.setPlaceholderText("运行日志会显示在这里")
+        self.log_box.setMinimumHeight(96)
         log_box_layout.addWidget(self.log_box)
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(20, 18, 20, 20)
-        root.setSpacing(12)
-        root.addLayout(header)
+        # 内容装在一个容器里，外面套滚动区：小屏幕（1280×720）也能正常用
+        content = QWidget(self)
+        content.setObjectName("Content")
+        root = QVBoxLayout(content)
+        root.setContentsMargins(14, 14, 14, 12)
+        root.setSpacing(8)
         root.addWidget(card_folder)
         root.addWidget(card_settings)
         root.addWidget(card_status)
         root.addWidget(card_log, 1)
+
+        scroll = QScrollArea(self)
+        scroll.setObjectName("Root")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(content)
+
+        # 外框 + 自绘标题栏 + 右下角拖拽缩放
+        frame = QFrame(self)
+        frame.setObjectName("Window")
+        inner = QVBoxLayout(frame)
+        inner.setContentsMargins(1, 1, 1, 1)
+        inner.setSpacing(0)
+        inner.addWidget(TitleBar(self))
+        inner.addWidget(scroll, 1)
+
+        grip_row = QHBoxLayout()
+        grip_row.setContentsMargins(0, 0, 2, 2)
+        grip_row.addStretch(1)
+        grip_row.addWidget(QSizeGrip(frame), 0, Qt.AlignRight | Qt.AlignBottom)
+        inner.addLayout(grip_row)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(frame)
+
+        self._fit_to_screen()
+
+    def _fit_to_screen(self) -> None:
+        """默认尺寸不能超过可用屏幕，否则在 1280×720 加缩放的机器上会溢出屏幕。
+
+        用 availableGeometry 拿的是逻辑像素，已经扣掉任务栏，跨缩放比都成立。
+        内容超出时由外层 QScrollArea 出竖向滚动条，窗口本身不会被撑出屏幕。
+        """
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            self.resize(620, 660)
+            return
+        avail = screen.availableGeometry()
+        width = min(640, max(420, avail.width() - 80))
+        height = min(700, max(420, avail.height() - 70))
+        self.resize(width, height)
+        self.move(
+            avail.x() + max(0, (avail.width() - width) // 2),
+            avail.y() + max(0, (avail.height() - height) // 3),
+        )
 
     # -------------------------------------------------------------- 配置回填
     def _apply_config(self) -> None:

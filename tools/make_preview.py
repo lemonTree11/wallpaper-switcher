@@ -38,7 +38,6 @@ def main() -> int:
     window.log("已切换：01-自然-黑沙滩晨雾.jpg")
     window.lbl_current.setText("当前：01-自然-黑沙滩晨雾.jpg")
     window.lbl_countdown.setText("14:52")
-    window.resize(620, 680)
     window.show()
     app.processEvents()
 
