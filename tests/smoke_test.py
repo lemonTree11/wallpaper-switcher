@@ -167,6 +167,40 @@ def test_window(app: QApplication, folder: Path, tmp: Path) -> None:
     check("再点一次变成暂停状态",
           not window.scheduler.is_running and "继续" in window.btn_toggle.text())
 
+    # 换文件夹后随机来一张：不能空着，也不能停在"还没有设置壁纸"
+    picked = window.pick_random()
+    check("随机挑一张能成功应用",
+          picked and window._current_image is not None and calls[-1][0] in
+          {p.name for p in window.images}, str(calls[-1:]))
+    check("随机后文件名不再是空提示", "还没有" not in window.lbl_current.text(),
+          window.lbl_current.text())
+
+    # 日志折叠：按钮位置不能跳（窗口向上长、底边钉住）
+    from PySide6.QtCore import QPoint
+
+    window.show()          # 得真有窗口几何，才谈得上"底边钉住"
+    app.processEvents()
+    height_before = window.height()
+    before = window.btn_log.mapToGlobal(QPoint(0, 0)).y()
+    window.toggle_log()
+    app.processEvents()
+    after = window.btn_log.mapToGlobal(QPoint(0, 0)).y()
+    check("展开日志后按钮还在同一位置", before == after, f"{before} -> {after}")
+    window.toggle_log()
+    app.processEvents()
+    check("收起日志后高度还原", window.height() == height_before, str(window.height()))
+
+    # 填充方式下拉列表要整个落在窗口里
+    combo = window.combo_style
+    combo.showPopup()
+    app.processEvents()
+    popup = combo.view().window()
+    win_top = window.mapToGlobal(QPoint(0, 0)).y()
+    popup_bottom = popup.pos().y() - win_top + popup.height()
+    check("下拉列表不超出窗口下边界", popup_bottom <= window.height(),
+          f"{popup_bottom} <= {window.height()}")
+    combo.hidePopup()
+
     window.shutdown()
     window.deleteLater()
 

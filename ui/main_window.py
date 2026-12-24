@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import random
 import subprocess
 import time
 from pathlib import Path
@@ -37,6 +38,30 @@ from ui.theme import app_icon, apply_dark_title_bar, asset_icon
 
 # 文件夹内容可能在别处被增删，每隔一段时间重新扫一遍
 RESCAN_INTERVAL = 300
+
+
+class StyleCombo(QComboBox):
+    """填充方式下拉框：列表整个收在窗口里，下面放不下就向上翻。
+
+    Qt 默认只看屏幕有没有空间，桌面够大它就一路往下铺，
+    列表尾巴会甩到这个 440×350 的小窗口外面，看着像界面破了。
+    """
+
+    def showPopup(self) -> None:  # noqa: N802 (Qt 命名)
+        super().showPopup()
+        popup = self.view().window()
+        host = self.window()
+        host_top = host.mapToGlobal(host.rect().topLeft()).y()
+        host_bottom = host_top + host.height()
+        combo_bottom = self.mapToGlobal(self.rect().bottomLeft()).y()
+
+        if combo_bottom + popup.height() <= host_bottom:
+            return
+        # 向上翻：列表底边贴住控件底边，再夹回窗口内
+        top = combo_bottom - popup.height()
+        top = max(host_top + 6, top)
+        top = min(top, host_bottom - popup.height() - 6)
+        popup.move(popup.x(), top)
 
 
 class TitleBar(QFrame):
@@ -276,7 +301,7 @@ class MainWindow(QWidget):
         self.spin_interval.setSuffix(" 分钟")
         self.spin_interval.valueChanged.connect(self._on_interval_changed)
 
-        self.combo_style = QComboBox(card_settings)
+        self.combo_style = StyleCombo(card_settings)
         for key in STYLES:
             self.combo_style.addItem(STYLE_LABELS[key], key)
         self.combo_style.currentIndexChanged.connect(self._on_style_changed)
@@ -333,6 +358,14 @@ class MainWindow(QWidget):
         self.btn_log.setCheckable(True)
         self.btn_log.setToolTip("展开或收起运行日志")
         self.btn_log.clicked.connect(self.toggle_log)
+        # 文案长短会变，宽度先按最长的那个定死，展开/收起时按钮不会左右跳
+        self.btn_log.setFixedWidth(
+            max(
+                self.btn_log.fontMetrics().horizontalAdvance(text)
+                for text in ("查看日志 ▾", "收起日志 ▴")
+            )
+            + 20
+        )
 
         self.lbl_last_log = QLabel("", self)
         self.lbl_last_log.setObjectName("Caption")
@@ -421,19 +454,36 @@ class MainWindow(QWidget):
         self._elide_last_log()
 
     def toggle_log(self) -> None:
-        """折叠/展开日志区，并把窗口高度一起调整，避免拉出一大片空白。"""
+        """折叠/展开日志区。
+
+        窗口向上长、底边钉住不动，所以「查看日志」按钮展开前后落在同一个屏幕位置，
+        连点也不会跑（往下长的话按钮会被推到底部，手感很差）。
+        """
         expand = not self.card_log.isVisible()
         self.card_log.setVisible(expand)
         self.btn_log.setChecked(expand)
         self.btn_log.setText("收起日志 ▴" if expand else "查看日志 ▾")
 
         delta = self.card_log.sizeHint().height() + 8
-        target = self.height() + (delta if expand else -delta)
+        if expand:
+            # 记住折叠时的高度，收起时原样还原，来回点不会越点越矮
+            self._height_collapsed = self.height()
+            height = self.height() + delta
+        else:
+            height = getattr(self, "_height_collapsed", self.height() - delta)
+        height = max(300, height)
+
+        geo = self.geometry()
+        bottom = geo.bottom()
+        top = bottom - height + 1
         screen = self.screen()
         if screen is not None:
             avail = screen.availableGeometry()
-            target = min(target, avail.bottom() - self.y() - 6)
-        self.resize(self.width(), max(300, target))
+            # 上面放不下就退回往下长，别把窗口顶出屏幕
+            if top < avail.top() + 4:
+                top = avail.top() + 4
+                height = min(bottom - top + 1, avail.height() - 8)
+        self.setGeometry(geo.x(), top, self.width(), height)
 
     # -------------------------------------------------------------- 配置回填
     def _apply_config(self) -> None:
@@ -487,7 +537,20 @@ class MainWindow(QWidget):
         self.preview.set_image(None)
         self.lbl_current.setText("还没有设置壁纸")
         self._current_image = None
+        self.index = -1
         self.reload_images()
+        # 换完文件夹先随机放一张，界面不至于空着、桌面也跟着有反馈
+        self.pick_random()
+
+    def pick_random(self) -> bool:
+        """从当前文件夹里随机挑一张放上去。"""
+        if not self.images:
+            return False
+        idx = random.randrange(len(self.images))
+        if not self._apply_index(idx):
+            return False
+        self.log(f"随机先来一张：{self.images[idx].name}")
+        return True
 
     def reload_images(self, silent: bool = False) -> None:
         if not self.config.folder:
@@ -580,32 +643,37 @@ class MainWindow(QWidget):
         candidates = [(start + direction * offset) % total for offset in range(total)]
 
         for idx in candidates:
-            image = self.images[idx]
-            try:
-                used = set_desktop(image, self.config.style)
-            except (OSError, RuntimeError, ValueError, FileNotFoundError) as exc:
-                self.log(f"跳过 {image.name}：{exc}")
-                continue
-
-            self.index = idx
-            self._current_image = image
-            self.config.last_path = str(image)
-            self.config.save()
-
-            self.lbl_current.setText(image.name)
-            self.lbl_current.setToolTip(str(image))
-            self.preview.set_image(image)
-            note = "" if used == image else "（已转换并缩放）"
-            self.log(f"已切换：{image.name}{note}")
-            if self.scheduler.is_running:
-                self.scheduler.trigger_now()
-            return True
+            if self._apply_index(idx):
+                return True
 
         self.log("这一轮所有图片都设置失败，已停止轮换")
         self.scheduler.stop()
         self.btn_toggle.setText("开始轮换")
         self._set_running_ui(False)
         return False
+
+    def _apply_index(self, idx: int) -> bool:
+        """把第 idx 张真正设成桌面壁纸；失败返回 False 由调用方决定下一步。"""
+        image = self.images[idx]
+        try:
+            used = set_desktop(image, self.config.style)
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as exc:
+            self.log(f"跳过 {image.name}：{exc}")
+            return False
+
+        self.index = idx
+        self._current_image = image
+        self.config.last_path = str(image)
+        self.config.save()
+
+        self.lbl_current.setText(image.name)
+        self.lbl_current.setToolTip(str(image))
+        self.preview.set_image(image)
+        note = "" if used == image else "（已转换并缩放）"
+        self.log(f"已切换：{image.name}{note}")
+        if self.scheduler.is_running:
+            self.scheduler.trigger_now()
+        return True
 
     # -------------------------------------------------------------- 参数变化
     def _on_interval_changed(self, minutes: int) -> None:
