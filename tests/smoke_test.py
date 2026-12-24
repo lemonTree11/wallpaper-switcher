@@ -25,7 +25,7 @@ from PySide6.QtCore import QEventLoop, QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from core import config as config_mod  # noqa: E402
-from core import scanner  # noqa: E402
+from core import autostart, scanner  # noqa: E402
 from core.config import Config  # noqa: E402
 from core.scheduler import RotationScheduler  # noqa: E402
 from core import setter  # noqa: E402
@@ -99,9 +99,36 @@ def test_config(tmp: Path) -> None:
     check("配置存了能读回来",
           loaded.interval_minutes == 7 and loaded.style == "fit" and loaded.last_path == "x.jpg")
 
+    cfg.order = "random"
+    cfg.save(path)
+    check("轮换方式能存下来", Config.load(path).order == "random")
+
     path.write_text("{ 坏掉的 json", encoding="utf-8")
     fallback = Config.load(path)
     check("配置损坏时回落到默认值", fallback.interval_minutes == 30 and fallback.style == "fill")
+    check("轮换方式默认是顺序", fallback.order == "sequential")
+
+
+def test_random_order() -> None:
+    order = scanner.random_order(5, skip=2)
+    check("随机候选里不含当前这张", 2 not in order, str(order))
+    check("随机候选覆盖其余所有下标", sorted(order) == [0, 1, 3, 4], str(order))
+    check("图只有一张时随机也不挑自己", scanner.random_order(1, skip=0) == [])
+
+
+def test_autostart(tmp: Path) -> None:
+    key = r"Software\WallpaperSwitcherTest\Run"
+    autostart.disable(key_path=key)
+    check("测试键初始状态是关闭", not autostart.is_enabled(key_path=key))
+
+    cmd = autostart.enable(key_path=key)
+    check("写注册表后能读到已开启", autostart.is_enabled(key_path=key))
+    check("启动命令带 --tray", cmd.endswith("--tray") and "main.py" in cmd, cmd)
+
+    autostart.disable(key_path=key)
+    check("关掉后注册表里没有这条了", not autostart.is_enabled(key_path=key))
+    autostart.disable(key_path=key)  # 重复关闭不该抛错
+    check("重复关闭是安全的", not autostart.is_enabled(key_path=key))
 
 
 def test_scheduler(app: QApplication) -> None:
@@ -190,7 +217,7 @@ def test_window(app: QApplication, folder: Path, tmp: Path) -> None:
     app.processEvents()
     check("收起日志后高度还原", window.height() == height_before, str(window.height()))
 
-    # 填充方式下拉列表要整个落在窗口里
+    # 下拉列表要整个落在窗口里
     combo = window.combo_style
     combo.showPopup()
     app.processEvents()
@@ -200,6 +227,28 @@ def test_window(app: QApplication, folder: Path, tmp: Path) -> None:
     check("下拉列表不超出窗口下边界", popup_bottom <= window.height(),
           f"{popup_bottom} <= {window.height()}")
     combo.hidePopup()
+
+    # M3：随机轮换 + 两个开关
+    check("设置卡片里有轮换方式下拉", window.combo_order.count() == 2)
+    window.combo_order.setCurrentIndex(window.combo_order.findData("random"))
+    check("切到随机后配置记下来了", cfg.order == "random" and window._history == [])
+
+    seen = {window.index}
+    window.switch_next()
+    check("随机切换不会停在原图", window.index not in seen,
+          f"index={window.index}, 之前={seen}")
+    previous = window.index
+    window.switch_next()
+    check("连续两次随机通常换到别的图", window.index != previous)
+
+    window.switch_prev()
+    check("随机模式的上一张能回到刚才那张", window.index == previous,
+          f"{window.index} vs {previous}")
+
+    window.chk_autorotate.click()
+    check("启动即轮换开关写进配置", cfg.auto_start is True)
+    window.chk_autorotate.click()
+    check("再点一次关掉", cfg.auto_start is False)
 
     window.shutdown()
     window.deleteLater()
@@ -222,6 +271,8 @@ def main() -> int:
         test_resume(images)
         test_conversion(fixture, cache)
         test_config(tmp)
+        test_random_order()
+        test_autostart(tmp)
         test_scheduler(app)
         test_window(app, fixture, tmp)
 

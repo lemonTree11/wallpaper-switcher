@@ -92,6 +92,17 @@ def window_glyph(path: Path, kind: str, size: int = 12, color=(214, 219, 226)) -
     img.resize((size, size), Image.LANCZOS).save(path)
 
 
+def check_mark(path: Path, size: int = 12, color=(25, 17, 6)) -> None:
+    """勾选框里的对勾。深琥珀底上要压深色勾，才看得出"已开启"。"""
+    s = size * SCALE
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    stroke = max(2, int(s * 0.13))
+    pts = [(s * 0.24, s * 0.52), (s * 0.44, s * 0.70), (s * 0.78, s * 0.32)]
+    draw.line(pts, fill=color + (255,), width=stroke, joint="curve")
+    img.resize((size, size), Image.LANCZOS).save(path)
+
+
 def main() -> int:
     ASSETS.mkdir(parents=True, exist_ok=True)
     chevron(ASSETS / "chevron_down.png", COLORS["muted"], 24, 24)
@@ -101,8 +112,9 @@ def main() -> int:
     tray_mark(ASSETS / "tray.png")
     window_glyph(ASSETS / "win_min.png", "min")
     window_glyph(ASSETS / "win_close.png", "close")
+    check_mark(ASSETS / "check.png")
     names = ("chevron_down", "chevron_down_hover", "spin_up", "spin_down",
-             "tray", "win_min", "win_close")
+             "tray", "win_min", "win_close", "check")
     for name in names:
         p = ASSETS / f"{name}.png"
         print(f"{p.name}: {p.stat().st_size} B")

@@ -12,6 +12,7 @@ from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QCloseEvent, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -30,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core import scanner
+from core import autostart, scanner
 from core.config import Config
 from core.scheduler import RotationScheduler
 from core.setter import STYLE_LABELS, STYLES, apply_style, set_desktop
@@ -200,6 +201,7 @@ class MainWindow(QWidget):
         self.images: list[Path] = []
         self.index = -1           # 当前显示的图片下标，-1 表示还没设过
         self.resume_index = 0     # 从配置里恢复的起始位置
+        self._history: list[int] = []  # 随机模式下看过的顺序，用来实现"上一张"
         self._last_scan = 0.0
         self._current_image: Path | None = None
         self.tray = None          # 由 main.py 挂上，这里只做弱引用
@@ -311,13 +313,36 @@ class MainWindow(QWidget):
         label_style = QLabel("填充方式", card_settings)
         label_style.setObjectName("FieldLabel")
 
+        # 轮换方式：顺序 / 随机。选项文字自己说明含义，就不再额外占一行标签
+        self.combo_order = StyleCombo(card_settings)
+        self.combo_order.addItem("顺序轮换", "sequential")
+        self.combo_order.addItem("随机轮换", "random")
+        self.combo_order.setToolTip("顺序：按文件名一张张走；随机：每次随便挑一张没看过的")
+        self.combo_order.currentIndexChanged.connect(self._on_order_changed)
+
+        # 两个开关并排：开机自启（写注册表）+ 启动即轮换（读 config.auto_start）
+        self.chk_autostart = QCheckBox("开机自启", card_settings)
+        self.chk_autostart.setToolTip("登录 Windows 后自动在托盘里跑起来")
+        self.chk_autostart.clicked.connect(self._toggle_autostart)
+        self.chk_autorotate = QCheckBox("启动即轮换", card_settings)
+        self.chk_autorotate.setToolTip("程序一启动就开始自动换壁纸")
+        self.chk_autorotate.clicked.connect(self._on_autorotate_toggled)
+
+        toggles = QHBoxLayout()
+        toggles.setSpacing(10)
+        toggles.addWidget(self.chk_autostart)
+        toggles.addWidget(self.chk_autorotate)
+        toggles.addStretch(1)
+
         grid = QGridLayout()
         grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(3)
+        grid.setVerticalSpacing(5)
         grid.addWidget(label_interval, 0, 0)
         grid.addWidget(label_style, 0, 1)
         grid.addWidget(self.spin_interval, 1, 0)
         grid.addWidget(self.combo_style, 1, 1)
+        grid.addWidget(self.combo_order, 2, 0)
+        grid.addLayout(toggles, 2, 1)
         grid.setColumnStretch(0, 2)
         grid.setColumnStretch(1, 3)
         settings_box.addLayout(grid)
@@ -431,7 +456,7 @@ class MainWindow(QWidget):
             return
         avail = screen.availableGeometry()
         width = min(440, max(360, avail.width() - 60))
-        height = min(350, max(300, avail.height() - 60))
+        height = min(390, max(320, avail.height() - 60))
         self.resize(width, height)
         self.move(
             avail.x() + max(0, (avail.width() - width) // 2),
@@ -492,6 +517,17 @@ class MainWindow(QWidget):
         idx = self.combo_style.findData(self.config.style)
         if idx >= 0:
             self.combo_style.setCurrentIndex(idx)
+
+        order_idx = self.combo_order.findData(self.config.order)
+        if order_idx >= 0:
+            self.combo_order.blockSignals(True)   # 回填不该触发"已改为"日志
+            self.combo_order.setCurrentIndex(order_idx)
+            self.combo_order.blockSignals(False)
+
+        self.chk_autorotate.setChecked(bool(self.config.auto_start))
+        # 开机启动以注册表为准，配置文件里不重复存一份状态
+        self.chk_autostart.setChecked(autostart.is_enabled())
+
         # 上次放的那张先拿来当缩略图，重启后不至于一片空白
         last = Path(self.config.last_path) if self.config.last_path else None
         if last and last.exists() and self._current_image is None:
@@ -633,6 +669,9 @@ class MainWindow(QWidget):
             self.log("没有可用图片，无法切换")
             return False
 
+        if self.config.order == "random":
+            return self._switch_random(direction)
+
         total = len(self.images)
         if self.index < 0:
             # 还没切过：前进从续播点开始，后退则先退一格
@@ -652,7 +691,7 @@ class MainWindow(QWidget):
         self._set_running_ui(False)
         return False
 
-    def _apply_index(self, idx: int) -> bool:
+    def _apply_index(self, idx: int, remember: bool = True) -> bool:
         """把第 idx 张真正设成桌面壁纸；失败返回 False 由调用方决定下一步。"""
         image = self.images[idx]
         try:
@@ -660,6 +699,13 @@ class MainWindow(QWidget):
         except (OSError, RuntimeError, ValueError, FileNotFoundError) as exc:
             self.log(f"跳过 {image.name}：{exc}")
             return False
+
+        # 随机模式靠这条历史实现"上一张"：记的是刚刚离开的那张，
+        # 所以往回退一次正好回到刚才看的图
+        if remember and self.config.order == "random" and self.index >= 0:
+            if not self._history or self._history[-1] != self.index:
+                self._history.append(self.index)
+            del self._history[:-60]
 
         self.index = idx
         self._current_image = image
@@ -674,6 +720,28 @@ class MainWindow(QWidget):
         if self.scheduler.is_running:
             self.scheduler.trigger_now()
         return True
+
+    def _switch_random(self, direction: int) -> bool:
+        """随机模式：往前是随机挑一张没看过的，往回走历史。"""
+        if direction < 0:
+            # 历史里可能已经删掉的图，顺着往前找一张还在的
+            while self._history:
+                idx = self._history.pop()
+                if idx == self.index or not (0 <= idx < len(self.images)):
+                    continue
+                if self._apply_index(idx, remember=False):
+                    return True
+            self.log("随机模式没有更早的记录，这次就随机换一张")
+
+        for idx in scanner.random_order(len(self.images), skip=self.index):
+            if self._apply_index(idx):
+                return True
+
+        self.log("这一轮所有图片都设置失败，已停止轮换")
+        self.scheduler.stop()
+        self.btn_toggle.setText("开始轮换")
+        self._set_running_ui(False)
+        return False
 
     # -------------------------------------------------------------- 参数变化
     def _on_interval_changed(self, minutes: int) -> None:
@@ -701,6 +769,35 @@ class MainWindow(QWidget):
                 self.log(f"重新应用壁纸失败：{exc}")
         else:
             self.log(f"填充方式改为：{self.combo_style.currentText()}")
+
+    def _on_order_changed(self) -> None:
+        order = self.combo_order.currentData()
+        self.config.order = order
+        self.config.save()
+        self._history.clear()
+        self.log(f"轮换方式改为：{self.combo_order.currentText()}")
+
+    def _on_autorotate_toggled(self) -> None:
+        self.config.auto_start = self.chk_autorotate.isChecked()
+        self.config.save()
+        self.log("已开启：程序启动后自动开始轮换" if self.config.auto_start
+                 else "已关闭：启动后不自动轮换")
+
+    def _toggle_autostart(self) -> None:
+        want = self.chk_autostart.isChecked()
+        try:
+            if want:
+                cmd = autostart.enable()
+                self.log(f"已加入开机启动：{cmd}")
+            else:
+                autostart.disable()
+                self.log("已取消开机启动")
+        except OSError as exc:
+            self.log(f"设置开机启动失败：{exc}")
+            # 写注册表失败就把勾去掉，别让界面显示的状态和实际不一致
+            self.chk_autostart.setChecked(not want)
+            return
+        self.chk_autostart.setChecked(autostart.is_enabled())
 
     # -------------------------------------------------------------- 状态/日志
     def _update_countdown(self, seconds: int) -> None:

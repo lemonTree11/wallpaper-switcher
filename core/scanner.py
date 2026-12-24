@@ -60,3 +60,16 @@ def prev_index(current: int, total: int) -> int:
     if total <= 0:
         return 0
     return (current - 1) % total
+
+
+def random_order(total: int, skip: int = -1) -> list[int]:
+    """随机轮换的候选顺序：整轮洗牌，排除当前这张（不然可能"下一张"还是它）。
+
+    返回的是完整候选序列而不是单个下标，调用方遇到坏图可以顺着往下试。
+    """
+    import random
+
+    candidates = [i for i in range(total) if i != skip]
+    random.shuffle(candidates)
+    return candidates
+

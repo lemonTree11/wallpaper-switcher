@@ -17,6 +17,7 @@ class Config:
     folder: str = ""              # 壁纸文件夹
     interval_minutes: int = 30    # 切换间隔（分钟）
     style: str = "fill"           # 填充方式，见 core.setter.STYLES
+    order: str = "sequential"     # 轮换方式：sequential 顺序 / random 随机
     last_path: str = ""           # 上次播放到的图片，用于续播
     auto_start: bool = False      # 启动后自动开始轮换
     minimize_to_tray: bool = True # 点关闭按钮时最小化到托盘而不是退出

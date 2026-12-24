@@ -307,6 +307,11 @@ QCheckBox::indicator:hover {{
 QCheckBox::indicator:checked {{
     background-color: {ACCENT};
     border: 1px solid {ACCENT};
+    image: url("{ASSET_URL}/check.png");
+}}
+
+QCheckBox:checked {{
+    color: {TEXT};
 }}
 
 QPlainTextEdit {{
