@@ -11,6 +11,7 @@ import hashlib
 import os
 import sys
 import tempfile
+import time
 from ctypes import wintypes
 from pathlib import Path
 
@@ -116,7 +117,11 @@ def needs_conversion(image: Path) -> bool:
 
 
 def convert_to_jpg(image: Path, cache_dir: Path) -> Path:
-    """转成标准 JPG，并把超大图缩到屏幕尺寸，避免切换时卡顿或占满内存。"""
+    """转成标准 JPG，并把超大图缩到屏幕尺寸，避免切换时卡顿或占满内存。
+
+    同一张源图只要没改过就直接复用缓存里的那份（顺便 touch 一下记录"最近用过"），
+    不然每次切到这张都要重新解码、缩放、存盘，图多的时候会明显卡。
+    """
     try:
         from PIL import Image
     except ImportError:
@@ -128,6 +133,15 @@ def convert_to_jpg(image: Path, cache_dir: Path) -> Path:
     cache_dir.mkdir(parents=True, exist_ok=True)
     digest = hashlib.md5(str(image).encode("utf-8")).hexdigest()[:8]
     target = cache_dir / f"{image.stem[:24]}_{digest}.jpg"
+
+    if target.exists():
+        try:
+            # 源图没被改过（缓存比源图新）就复用，省掉一次解码 + 缩放 + 写盘
+            if target.stat().st_mtime >= image.stat().st_mtime:
+                os.utime(target, None)
+                return target
+        except OSError:
+            pass  # 时间戳读不到就当缓存不可信，下面重新转
 
     screen_w = user32.GetSystemMetrics(SM_CXSCREEN)
     screen_h = user32.GetSystemMetrics(SM_CYSCREEN)
@@ -142,6 +156,28 @@ def convert_to_jpg(image: Path, cache_dir: Path) -> Path:
         raise RuntimeError(f"这张图损坏或格式异常，读不出来：{exc}") from exc
 
     return target
+
+
+def prune_cache(cache_dir: Path | None = None, max_age_days: int = 60) -> int:
+    """清掉长时间没被用过的转换缓存（源图删了、换了一批图之后留下的垃圾）。
+
+    判定依据是文件的修改时间：prepare_image 复用缓存时会刷新时间戳，
+    所以"很久没被碰过"就等于"很久没被当过壁纸"，删了下次用会重新转，不会出错。
+    """
+    folder = cache_dir or default_cache_dir()
+    if not folder.is_dir():
+        return 0
+
+    deadline = time.time() - max_age_days * 86400
+    removed = 0
+    for item in folder.glob("*.jpg"):
+        try:
+            if item.is_file() and item.stat().st_mtime < deadline:
+                item.unlink()
+                removed += 1
+        except OSError:
+            continue  # 正被占用或权限不足，下次启动再清
+    return removed
 
 
 def prepare_image(image: Path, cache_dir: Path | None = None) -> Path:

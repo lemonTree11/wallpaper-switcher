@@ -21,11 +21,11 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # 无窗口环境也能测界面
 
 from PIL import Image  # noqa: E402
-from PySide6.QtCore import QEventLoop, QTimer  # noqa: E402
+from PySide6.QtCore import QEventLoop, QTimer  # noqa: F401,E402  (Qt 事件循环由测试按需取用)
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from core import config as config_mod  # noqa: E402
-from core import autostart, scanner  # noqa: E402
+from core import autostart, scanner, single_instance  # noqa: E402
 from core.config import Config  # noqa: E402
 from core.scheduler import RotationScheduler  # noqa: E402
 from core import setter  # noqa: E402
@@ -91,11 +91,54 @@ def test_conversion(folder: Path, cache: Path) -> None:
           converted.suffix == ".jpg" and converted.exists() and converted.stat().st_size > 0,
           str(converted.name))
 
+    first_mtime = converted.stat().st_mtime
+    time.sleep(0.05)
+    again = setter.prepare_image(folder / "d.webp", cache)
+    check("同一张图第二次直接复用缓存",
+          again == converted and again.stat().st_mtime > first_mtime,
+          f"{first_mtime} -> {again.stat().st_mtime}")
+
+    # 源图改过（时间戳更新）就应该重新转，不能拿着旧缓存糊弄
+    future = time.time() + 60
+    os.utime(folder / "d.webp", (future, future))
+    rebuilt = setter.prepare_image(folder / "d.webp", cache)
+    check("源图比缓存新时会重新转换", rebuilt.stat().st_mtime > first_mtime)
+
+    stale = cache / "old_00000000.jpg"
+    stale.write_bytes(b"\xff\xd8\xff" + b"x" * 32)
+    long_ago = time.time() - 90 * 86400
+    os.utime(stale, (long_ago, long_ago))
+    fresh = cache / "keep_11111111.jpg"
+    fresh.write_bytes(b"\xff\xd8\xff" + b"x" * 32)
+    removed = setter.prune_cache(cache, max_age_days=60)
+    check("很久没用的缓存被清掉", removed >= 1 and not stale.exists(), f"清掉 {removed} 个")
+    check("还在用的缓存不会动", fresh.exists())
+
     try:
         setter.prepare_image(folder / "empty.jpg", cache)
         check("空文件应该报错", False)
     except ValueError:
         check("空文件被拦下", True)
+
+
+def test_single_instance() -> None:
+    key = "WallpaperSwitcher-test-single"
+    server = single_instance.try_become_primary(key)
+    check("第一个实例能拿到主控权", server is not None)
+    check("第二个实例不会成为主控", single_instance.try_become_primary(key) is None)
+
+    shown: list[int] = []
+    single_instance.attach(server, lambda: shown.append(1))
+    single_instance.try_become_primary(key)          # 模拟用户又双击了一次
+    for _ in range(20):                              # 等事件循环把连接处理掉
+        QApplication.instance().processEvents()
+        time.sleep(0.02)
+    check("重复启动会把主窗口亮出来", bool(shown), f"收到 {len(shown)} 次")
+
+    server.close()
+    from PySide6.QtNetwork import QLocalServer
+    QLocalServer.removeServer(key)
+
 
 
 def test_config(tmp: Path) -> None:
@@ -139,25 +182,64 @@ def test_autostart(tmp: Path) -> None:
 
 
 def test_scheduler(app: QApplication) -> None:
-    scheduler = RotationScheduler()
-    hits: list[float] = []
-    scheduler.due.connect(lambda: hits.append(time.monotonic()))
+    """用假时钟逐帧推进：不依赖真实时间，跑得快也不会因为机器忙而偶发失败。"""
 
-    scheduler.start(1)  # 1 秒间隔
-    check("启动后处于运行状态", scheduler.is_running)
+    class FakeClock:
+        def __init__(self, now: float) -> None:
+            self.now = now
 
-    loop = QEventLoop()
-    QTimer.singleShot(2500, loop.quit)  # 观察 2.5 秒
-    loop.exec()
-    check("2.5 秒内按 1 秒间隔触发 2~3 次", 2 <= len(hits) <= 3, f"实际 {len(hits)} 次")
+        def monotonic(self) -> float:
+            return self.now
 
-    scheduler.pause()
-    check("暂停后不再运行且剩余时间为 -1",
-          not scheduler.is_running and scheduler.remaining_seconds() == -1)
-    scheduler.resume()
-    check("恢复后继续运行", scheduler.is_running)
-    scheduler.stop()
-    check("停止后归零", not scheduler.is_running)
+    import core.scheduler as sched_mod  # 只替换这个模块里的 time，不碰全局
+
+    real_time = sched_mod.time
+    clock = FakeClock(1000.0)
+    sched_mod.time = clock
+    try:
+        scheduler = RotationScheduler()
+        hits: list[float] = []
+        scheduler.due.connect(lambda: hits.append(clock.now))
+
+        scheduler.start(1)
+        check("启动后处于运行状态", scheduler.is_running)
+        check("刚启动时剩余时间就是满额", scheduler.remaining_seconds() == 1,
+              str(scheduler.remaining_seconds()))
+
+        clock.now = 1000.5
+        scheduler._on_tick()
+        check("没到点不触发", hits == [], str(hits))
+
+        clock.now = 1001.05
+        scheduler._on_tick()
+        check("到点触发一次", len(hits) == 1, str(hits))
+
+        clock.now = 1002.1
+        scheduler._on_tick()
+        check("下一个周期继续触发", len(hits) == 2, str(hits))
+
+        clock.now += 3600              # 模拟合上盖子睡了两小时
+        scheduler._on_tick()
+        check("休眠醒来只补一次、不会连发", len(hits) == 3, str(hits))
+
+        scheduler.pause()
+        check("暂停后不再运行且剩余时间为 -1",
+              not scheduler.is_running and scheduler.remaining_seconds() == -1)
+
+        clock.now += 600               # 暂停期间时间照走
+        scheduler.resume()
+        check("恢复后接着剩余时间跑，不重新计时",
+              scheduler.is_running and 0 <= scheduler.remaining_seconds() <= 1,
+              str(scheduler.remaining_seconds()))
+
+        scheduler.trigger_now()
+        check("手动切图后倒计时重置为满额", scheduler.remaining_seconds() == 1,
+              str(scheduler.remaining_seconds()))
+
+        scheduler.stop()
+        check("停止后归零", not scheduler.is_running)
+    finally:
+        sched_mod.time = real_time
 
 
 def test_window(app: QApplication, folder: Path, tmp: Path) -> None:
@@ -297,6 +379,7 @@ def main() -> int:
         test_config(tmp)
         test_random_order()
         test_autostart(tmp)
+        test_single_instance()
         test_scheduler(app)
         test_window(app, fixture, tmp)
 
